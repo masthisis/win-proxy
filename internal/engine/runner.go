@@ -87,6 +87,10 @@ func (r *Runner) Start(binary, coreDir, configPath string, extraEnv ...string) e
 	if err := cmd.Start(); err != nil {
 		return fmt.Errorf("start core: %w", err)
 	}
+	// OWNER REPORT 2026-11-29: an abruptly killed GUI used to orphan the
+	// core forever. Assigning the child to the app job object makes the
+	// kernel terminate it when this process dies for any reason.
+	platform.AssignChildProcess(cmd)
 
 	done := make(chan struct{})
 	r.mu.Lock()
@@ -157,7 +161,19 @@ func (r *Runner) Stop() {
 	if cmd == nil || cmd.Process == nil {
 		return
 	}
-	_ = cmd.Process.Signal(syscall.SIGTERM)
+	// On Windows Signal only supports os.Kill — the SIGTERM step always
+	// failed (silently) and every stop wasted its full 3s grace period
+	// before falling through to Kill. When the signal is not supported we
+	// kill immediately; on unix the graceful path still applies.
+	if err := cmd.Process.Signal(syscall.SIGTERM); err != nil {
+		_ = cmd.Process.Kill()
+		select {
+		case <-done:
+		case <-time.After(2 * time.Second):
+			// Process refuses to die; nothing more we can do.
+		}
+		return
+	}
 
 	if running && done != nil {
 		select {

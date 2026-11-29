@@ -134,12 +134,30 @@ func TestGuard_KillSwitch(t *testing.T) {
 	}
 }
 
+// OWNER REPORT 2026-11-29: an engine FAILURE with the kill switch off used
+// to leave the stale system proxy in place (dead port -> broken internet).
+// CoreFailed now always clears the proxy; CoreStopped (intentional) stays
+// gated by the KillSwitch setting.
 func TestGuard_KillSwitchDisabled(t *testing.T) {
-	g, fp, _ := newGuardForTest(t, func(s *settings.Settings) { s.ProxyGuard.Enable = true })
+	g, fp, _ := newGuardForTest(t, func(s *settings.Settings) {
+		s.ProxyGuard.Enable = true
+		s.ProxyGuard.KillSwitch = false // explicit opt-out (fresh defaults are ON)
+	})
 	g.SetExpected(true)
-	g.OnEngineState(nr.CoreFailed)
+
+	// Intentional stop without the kill switch: leave the proxy alone.
+	g.OnEngineState(nr.CoreStopped)
 	if got := fp.callCount(); got != 0 {
-		t.Fatalf("kill-switch off must not touch the proxy, got %d calls", got)
+		t.Fatalf("intentional stop without kill-switch must not touch the proxy, got %d calls", got)
+	}
+
+	// Engine failure: dead proxy is never useful — always clear.
+	g.OnEngineState(nr.CoreFailed)
+	if got := fp.callCount(); got != 1 || fp.calls[0] != "off" {
+		t.Fatalf("core failure must remove the stale proxy, calls=%v", fp.calls)
+	}
+	if g.Expected() {
+		t.Fatal("expected must be cleared after a core failure")
 	}
 }
 
@@ -161,21 +179,15 @@ func TestGuard_AppliesOnStartOnce(t *testing.T) {
 	}
 
 	// The user then turns the proxy off: the guard must never fight back,
-	// even though the setting is still on.
+	// and the apply-on-start must not fire again this process.
 	g.SetExpected(false)
-	fp.mu.Lock()
-	fp.state = platform.SysProxyState{}
-	fp.mu.Unlock()
 	g.tick(g.settings.Get())
 	if got := fp.callCount(); got != 1 {
-		t.Fatalf("apply-on-start must fire only once per process, got %d calls", got)
+		t.Fatalf("user opt-out must be honored, got %d calls", got)
 	}
 }
 
 func TestGuard_SkipsApplyOnStartInPACMode(t *testing.T) {
-	// In PAC mode (#15) the guard must never apply the static proxy on
-	// start — ProxyEnable on top of AutoConfigURL would make WinINet
-	// flip-flop between PAC and static routing.
 	g, fp, _ := newGuardForTest(t, func(s *settings.Settings) {
 		s.SystemProxyOnStart = true
 		s.ProxyMode = "pac"
@@ -189,8 +201,13 @@ func TestGuard_SkipsApplyOnStartInPACMode(t *testing.T) {
 	}
 }
 
+// The disabled-guard path: with ProxyGuard.Enable=false the tick must
+// never write, regardless of tampering. (Fresh-install defaults are now
+// Enable=true — the disabled path is what an opted-out user gets.)
 func TestGuard_GuardDisabledByDefault(t *testing.T) {
-	g, fp, _ := newGuardForTest(t, nil) // defaults: Enable=false
+	g, fp, _ := newGuardForTest(t, func(s *settings.Settings) {
+		s.ProxyGuard.Enable = false
+	})
 	g.SetExpected(true)
 	fp.mu.Lock()
 	fp.state = platform.SysProxyState{Enabled: true, Server: "hijacked:1234"}

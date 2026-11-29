@@ -52,7 +52,7 @@ type ConnItem struct {
 	Chain   string `json:"chain"` // joined, e.g. "Node A -> target"
 	Rule    string `json:"rule"`
 	Down    int64  `json:"down"`
-	Up      int64  `json:"up"`
+	Up     int64  `json:"up"`
 	Start   string `json:"start"`
 }
 
@@ -119,6 +119,10 @@ func NewManager(s *settings.Manager, p *profile.Manager, b *bus.Bus, coreDir str
 	m.Gen = &ConfigGen{Settings: s, Profiles: p}
 	m.state = nr.CoreStopped
 	p.SetApply(m.ApplyFromProfiles)
+	// Subscription fetch fallback (owner report 2026-11-29): the profile
+	// manager retries a failed direct fetch through the mixed port only
+	// when the engine is actually up.
+	p.SetProbeEngine(func() bool { return m.Status().State == nr.CoreRunning })
 	return m
 }
 

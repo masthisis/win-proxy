@@ -85,11 +85,23 @@ func New(s *settings.Manager, b *bus.Bus, log *slog.Logger, running func() bool)
 // OnEngineState implements the kill-switch (called by the container for
 // every core:status event): engine down + kill-switch armed + system proxy
 // expected on -> remove the stale proxy so the machine stays usable.
+//
+// OWNER REPORT 2026-11-29: a CoreFailed transition (start failure, crash,
+// port conflict) previously only cleaned up when the user had opted into
+// the kill switch — the default install kept pointing WinINet at a dead
+// port, which broke the machine's internet until the proxy was cleared by
+// hand. A dead engine + live proxy is never a useful state, so CoreFailed
+// now always clears the proxy; the KillSwitch setting continues to govern
+// the intentional-stop (CoreStopped) case.
 func (g *Guard) OnEngineState(state nr.CoreState) {
 	if state == nr.CoreRunning {
 		return
 	}
-	if !g.Expected() || !g.settings.Get().ProxyGuard.KillSwitch {
+	expected := g.Expected()
+	if !expected {
+		return
+	}
+	if state != nr.CoreFailed && !g.settings.Get().ProxyGuard.KillSwitch {
 		return
 	}
 	if err := g.apply(false, "", ""); err != nil {
@@ -100,7 +112,7 @@ func (g *Guard) OnEngineState(state nr.CoreState) {
 	g.expected = false
 	g.lastAction = "killswitch"
 	g.mu.Unlock()
-	g.log.Info("proxy guard: kill-switch removed the system proxy (engine stopped)")
+	g.log.Info("proxy guard: stale system proxy removed (engine down)", "state", string(state))
 	g.emit()
 }
 

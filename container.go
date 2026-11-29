@@ -11,9 +11,13 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"net"
+	"net/url"
 	"os"
 	"path/filepath"
 	"runtime"
+	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -23,6 +27,7 @@ import (
 	"github.com/neurorift/neurorift/internal/failover"
 	"github.com/neurorift/neurorift/internal/nettest"
 	"github.com/neurorift/neurorift/internal/nr"
+	"github.com/neurorift/neurorift/internal/nrservice"
 	"github.com/neurorift/neurorift/internal/pacserve"
 	"github.com/neurorift/neurorift/internal/platform"
 	"github.com/neurorift/neurorift/internal/profile"
@@ -209,6 +214,11 @@ func NewContainer() (*Container, error) {
 		Updates: ups, Reports: rpt, ProxyGuard: pg, PAC: pacSrv,
 		Log: logger, ring: ring, logFile: logFile,
 	}
+	// OWNER REPORT 2026-11-29: repair the machine from an abrupt
+	// previous shutdown BEFORE anything starts — orphaned cores hold the
+	// ports the new engine needs and stale proxy settings break the
+	// machine's internet the moment this app is gone.
+	c.recoverFromCrash()
 	// PAC restore (#15): the listener + AutoConfigURL must exist before
 	// the window shows, regardless of engine state. System mode keeps the
 	// legacy systemProxyOnStart semantics (guard applies once core is up).
@@ -218,6 +228,85 @@ func NewContainer() (*Container, error) {
 		}
 	}
 	return c, nil
+}
+
+// recoverFromCrash repairs the machine after an abrupt previous shutdown
+// (owner report 2026-11-29: "left things running even after it closed",
+// "messed up my entire pc internet"). It runs exactly once per launch,
+// before any listener or the engine starts:
+//
+//  1. Terminate orphaned mihomo children of a previous run — they hold the
+//     mixed/controller ports and starve the new core ("sometimes works,
+//     sometimes doesn't"). Skipped while the TUN service legitimately runs
+//     its own core.
+//  2. Clear a static system proxy left pointing at our loopback mixed port
+//     when nothing listens there anymore.
+//  3. Clear a PAC AutoConfigURL left pointing at a dead loopback listener.
+//
+// The proxy guard / proxy-mode restore re-applies whatever the user chose
+// once the engine is actually up.
+func (c *Container) recoverFromCrash() {
+	// 1. Orphaned cores from a previous run.
+	if st, err := nrservice.Query(); err != nil || !st.Running {
+		if n := platform.KillOrphanCores(c.Paths.CoreDir); n > 0 {
+			c.Log.Warn("startup: terminated orphaned mihomo process(es) left by a previous run",
+				"count", n)
+		}
+	}
+
+	// 2. Stale static system proxy pointing at our mixed port.
+	mixed := c.Settings.Get().Ports.Mixed
+	if st, err := platform.GetSystemProxy(); err == nil && st.Enabled &&
+		strings.EqualFold(strings.TrimSpace(st.Server), fmt.Sprintf("127.0.0.1:%d", mixed)) {
+		if !portListening(mixed) {
+			if err := platform.SetSystemProxy(false, "", ""); err == nil {
+				c.Log.Warn("startup: cleared a stale system proxy left by a previous run",
+					"server", fmt.Sprintf("127.0.0.1:%d", mixed))
+			} else {
+				c.Log.Warn("startup: stale system proxy clear failed", "err", err)
+			}
+		}
+	}
+
+	// 3. Stale PAC AutoConfigURL (dead loopback listener).
+	if raw, err := platform.GetPACAutoconfig(); err == nil && raw != "" {
+		if _, port, ok := loopbackHostPort(raw); ok && !portListening(port) {
+			if err := platform.SetPACAutoconfig(""); err == nil {
+				c.Log.Warn("startup: cleared a stale PAC AutoConfigURL left by a previous run",
+					"url", raw)
+			}
+		}
+	}
+}
+
+// portListening reports whether a TCP listener answers on 127.0.0.1:port.
+func portListening(port int) bool {
+	conn, err := net.DialTimeout("tcp", net.JoinHostPort("127.0.0.1", strconv.Itoa(port)), 300*time.Millisecond)
+	if err != nil {
+		return false
+	}
+	_ = conn.Close()
+	return true
+}
+
+// loopbackHostPort parses a PAC AutoConfigURL (http://host:port/...) and
+// reports its port when the host is loopback.
+func loopbackHostPort(raw string) (string, int, bool) {
+	u, err := url.Parse(strings.TrimSpace(raw))
+	if err != nil || u.Port() == "" {
+		return "", 0, false
+	}
+	host := u.Hostname()
+	if host != "localhost" {
+		if ip := net.ParseIP(host); ip == nil || !ip.IsLoopback() {
+			return "", 0, false
+		}
+	}
+	port, err := strconv.Atoi(u.Port())
+	if err != nil || port <= 0 || port > 65535 {
+		return "", 0, false
+	}
+	return host, port, true
 }
 
 // Close releases resources.
