@@ -52,7 +52,7 @@ type ConnItem struct {
 	Chain   string `json:"chain"` // joined, e.g. "Node A -> target"
 	Rule    string `json:"rule"`
 	Down    int64  `json:"down"`
-	Up     int64  `json:"up"`
+	Up      int64  `json:"up"`
 	Start   string `json:"start"`
 }
 

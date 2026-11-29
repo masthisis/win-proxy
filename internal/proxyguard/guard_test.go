@@ -179,15 +179,21 @@ func TestGuard_AppliesOnStartOnce(t *testing.T) {
 	}
 
 	// The user then turns the proxy off: the guard must never fight back,
-	// and the apply-on-start must not fire again this process.
+	// even though the setting is still on.
 	g.SetExpected(false)
+	fp.mu.Lock()
+	fp.state = platform.SysProxyState{}
+	fp.mu.Unlock()
 	g.tick(g.settings.Get())
 	if got := fp.callCount(); got != 1 {
-		t.Fatalf("user opt-out must be honored, got %d calls", got)
+		t.Fatalf("apply-on-start must fire only once per process, got %d calls", got)
 	}
 }
 
 func TestGuard_SkipsApplyOnStartInPACMode(t *testing.T) {
+	// In PAC mode (#15) the guard must never apply the static proxy on
+	// start — ProxyEnable on top of AutoConfigURL would make WinINet
+	// flip-flop between PAC and static routing.
 	g, fp, _ := newGuardForTest(t, func(s *settings.Settings) {
 		s.SystemProxyOnStart = true
 		s.ProxyMode = "pac"
