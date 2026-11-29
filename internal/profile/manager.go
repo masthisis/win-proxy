@@ -48,6 +48,11 @@ type Manager struct {
 	paths    providerPaths
 	apply    ApplyFunc
 	now      func() time.Time
+	// probeEngine reports whether the mihomo engine is currently running.
+	// Dependency inversion keeps profile engine-free (same pattern as
+	// apply): it decides when a failed subscription fetch is worth retrying
+	// through the local mixed port (owner report 2026-11-29).
+	probeEngine func() bool
 
 	mu       sync.Mutex
 	reg      Registry
@@ -87,6 +92,18 @@ func NewManager(registryPath, providersDir, clashDir string, b *bus.Bus, s *sett
 
 // SetApply wires the engine reapply callback (called once at wiring time).
 func (m *Manager) SetApply(f ApplyFunc) { m.apply = f }
+
+// SetProbeEngine wires the engine-running probe used by the subscription
+// fetch fallback (see fetchSubscription).
+func (m *Manager) SetProbeEngine(f func() bool) { m.probeEngine = f }
+
+// engineRunning reports the wired engine probe (false when unset).
+func (m *Manager) engineRunning() bool {
+	if m.probeEngine == nil {
+		return false
+	}
+	return m.probeEngine()
+}
 
 // ---------------------------------------------------------------- CRUD ----
 
@@ -331,8 +348,7 @@ func (m *Manager) Remove(ctx context.Context, id string) error {
 // selects DefaultUserAgent (issue #75); headers is the optional extra-header
 // map (custom-header half of #75).
 func (m *Manager) AddFromURL(ctx context.Context, rawURL, name, userAgent string, headers map[string]string) (*Summary, error) {
-	fetcher := m.newFetcher(userAgent, headers)
-	resp, err := fetcher.Fetch(ctx, rawURL)
+	resp, err := m.fetchSubscription(ctx, rawURL, userAgent, headers)
 	if err != nil {
 		return nil, err
 	}
@@ -588,8 +604,7 @@ func (m *Manager) Update(ctx context.Context, id string) (*Summary, error) {
 		}
 	default: // subscriptions
 		m.progress(id, PhaseFetching, p.Source)
-		fetcher := m.newFetcher(p.UserAgent, p.Headers)
-		resp, err := fetcher.Fetch(ctx, p.Source)
+		resp, err := m.fetchSubscription(ctx, p.Source, p.UserAgent, p.Headers)
 		if err != nil {
 			return nil, m.updateFailed(id, err)
 		}
@@ -756,16 +771,51 @@ func (m *Manager) findLocked(id string) (Profile, bool) {
 	return Profile{}, false
 }
 
-func (m *Manager) newFetcher(userAgent string, headers map[string]string) *Fetcher {
+// fetchSubscription downloads one subscription URL with an automatic
+// direct↔proxy fallback (owner report 2026-11-29: "could not update the
+// subscription directly when the app is running").
+//
+// The configured path (settings.Subscription.UpdateViaProxy) runs first;
+// the alternate path gets one attempt when it fails:
+//   - configured = mixed port but the engine is down (crash, restart,
+//     port conflict) -> every proxied fetch hit a dead port while a direct
+//     fetch would succeed;
+//   - configured = direct but the tunnel intercepts traffic (TUN) or the
+//     panel host is censored -> the proxied path is the only working one.
+//
+// The original (configured-path) error is reported when both paths fail.
+func (m *Manager) fetchSubscription(ctx context.Context, url, userAgent string, headers map[string]string) (*FetchResponse, error) {
 	s := m.settings.Get()
-	proxyURL := ""
-	if s.Subscription.UpdateViaProxy {
-		proxyURL = fmt.Sprintf("http://127.0.0.1:%d", s.Ports.Mixed)
+	viaProxy := s.Subscription.UpdateViaProxy
+	fetch := func(proxy bool) (*FetchResponse, error) {
+		proxyURL := ""
+		if proxy {
+			proxyURL = fmt.Sprintf("http://127.0.0.1:%d", s.Ports.Mixed)
+		}
+		f := NewFetcher(proxyURL, 30*time.Second)
+		f.UserAgent = strings.TrimSpace(userAgent)
+		f.Headers = headers
+		return f.Fetch(ctx, url)
 	}
-	f := NewFetcher(proxyURL, 30*time.Second)
-	f.UserAgent = strings.TrimSpace(userAgent)
-	f.Headers = headers
-	return f
+	resp, err := fetch(viaProxy)
+	if err == nil {
+		return resp, nil
+	}
+	if viaProxy {
+		// Proxy path failed — direct is always worth one try.
+		if alt, altErr := fetch(false); altErr == nil {
+			m.log.Info("subscription fetch: mixed-port path failed, direct fallback succeeded", "url", HostOf(url), "err", err)
+			return alt, nil
+		}
+	} else if m.engineRunning() {
+		// Direct failed — retry through the tunnel only when there is
+		// a tunnel to use.
+		if alt, altErr := fetch(true); altErr == nil {
+			m.log.Info("subscription fetch: direct path failed, mixed-port fallback succeeded", "url", HostOf(url), "err", err)
+			return alt, nil
+		}
+	}
+	return nil, err
 }
 
 func (m *Manager) emitList() {
