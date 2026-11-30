@@ -7,7 +7,10 @@
 // (HKCU Run key on Windows); opening folders/URLs uses the Browser manager.
 package platform
 
-import "os"
+import (
+	"os"
+	"os/exec"
+)
 
 // SysProxyState reports whether the OS-level HTTP proxy points at us.
 type SysProxyState struct {
@@ -49,10 +52,18 @@ func RecoverSystemProxy() error { return recoverSystemProxy() }
 // with KILL_ON_JOB_CLOSE: the kernel guarantees the child dies when our
 // process goes away, however it goes away (crash, Task-Manager kill).
 // The returned release func drops the job handle after an orderly stop.
-// Off Windows it is a no-op returning a no-op release.
+// Off Windows it is a no-op returning a no-op release (Linux uses
+// PDEATHSIG via PrepareSpawn instead).
 func AttachKillOnCloseJob(p *os.Process) (func(), error) {
 	return assignKillOnCloseJob(p)
 }
+
+// PrepareSpawn applies OS-specific process-creation guarantees to a child
+// command BEFORE Start (#19): on Linux the child gets PDEATHSIG(SIGKILL) —
+// the kernel kills it when the parent dies whatever kills the parent,
+// mirroring the Windows kill-on-close job object. On other platforms it
+// is a no-op.
+func PrepareSpawn(cmd *exec.Cmd) { prepareSpawn(cmd) }
 
 // IsElevated reports whether the process runs with administrator rights
 // (Windows UAC). TUN mode requires elevation.

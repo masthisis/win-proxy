@@ -37,6 +37,22 @@ type ProxySnapshot struct {
 	PrevServer  string `json:"prevServer"`
 	PrevBypass  string `json:"prevBypass"`
 	PrevPAC     string `json:"prevPac"`
+
+	// Services holds per-network-service snapshots on platforms where the
+	// proxy is configured per service (macOS networksetup; issue #19).
+	// Nil wherever a single user-level proxy exists — the scalar Prev*
+	// fields are authoritative there.
+	Services []ServiceSnapshot `json:"services,omitempty"`
+}
+
+// ServiceSnapshot is the pre-NeuroRift proxy state of one network service
+// (macOS: "Wi-Fi", "Ethernet", ...). Mirrors the scalar Prev* fields.
+type ServiceSnapshot struct {
+	Name    string `json:"name"`
+	Enabled bool   `json:"enabled"`
+	Server  string `json:"server"`
+	Bypass  string `json:"bypass"`
+	PAC     string `json:"pac"`
 }
 
 // snapshotPath is set by SetSnapshotDir; "" disables the lease bookkeeping

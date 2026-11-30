@@ -1,16 +1,21 @@
-//go:build !windows
+//go:build !windows && !linux && !darwin
 
-// Non-Windows stubs: they let `go build`/`go test` run on Linux/macOS dev
-// machines and CI. The Windows build uses platform_windows.go.
+// Stubs for platforms beyond Windows/Linux/macOS: they let `go build`/`go
+// test` run on other unix-likes. Windows uses platform_windows.go, Linux
+// platform_linux.go, macOS platform_darwin.go (issue #19).
 package platform
 
 import (
 	"errors"
 	"os"
+	"os/exec"
 )
 
 func setSystemProxy(enabled bool, server, bypass string) error {
-	return errors.New("system proxy is only supported on Windows in this release")
+	if !enabled {
+		return nil
+	}
+	return errors.New("system proxy is not supported on this platform")
 }
 
 func getSystemProxy() (SysProxyState, error) {
@@ -21,7 +26,7 @@ func setPACAutoconfig(url string) error {
 	if url == "" {
 		return nil
 	}
-	return errors.New("PAC mode is only supported on Windows in this release")
+	return errors.New("PAC mode is not supported on this platform")
 }
 
 func getPACAutoconfig() (string, error) {
@@ -37,3 +42,5 @@ func assignKillOnCloseJob(p *os.Process) (func(), error) {
 func killStaleCores(roots ...string) int { return 0 }
 
 func recoverSystemProxy() error { return nil }
+
+func prepareSpawn(*exec.Cmd) {}
