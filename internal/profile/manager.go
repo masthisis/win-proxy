@@ -82,7 +82,37 @@ func NewManager(registryPath, providersDir, clashDir string, b *bus.Bus, s *sett
 		now:      time.Now,
 	}
 	m.reg = m.store.LoadOrDefault(Registry{})
+	m.healLegacyProviders()
 	return m
+}
+
+// healLegacyProviders rewrites provider files materialized before the
+// splithttp→xhttp normalization landed (see transport.go): a profile
+// imported from an Xray-family subscription stayed broken until its next
+// update — this heals it at startup instead. Cheap skip: files without
+// the "splithttp" spelling are never touched. Runs once at manager
+// creation, before any engine start, so no core races the rewrite.
+func (m *Manager) healLegacyProviders() {
+	for _, p := range m.reg.Profiles {
+		if p.Kind != KindNodes {
+			continue
+		}
+		path := m.paths.ProviderPath(p.ID)
+		data, err := os.ReadFile(path)
+		if err != nil || !strings.Contains(string(data), splithttpNetwork) {
+			continue
+		}
+		res, derr := DecodeContent(string(data))
+		if derr != nil || res.Parsed == nil || res.Parsed.Kind != KindNodes {
+			m.log.Warn("xhttp heal: provider re-decode failed", "profile", p.ID, "err", derr)
+			continue
+		}
+		if werr := WriteProviderFile(path, res.Parsed.Nodes); werr != nil {
+			m.log.Warn("xhttp heal: provider rewrite failed", "profile", p.ID, "err", werr)
+			continue
+		}
+		m.log.Info("xhttp heal: provider normalized (splithttp → xhttp)", "profile", p.ID, "nodes", len(res.Parsed.Nodes))
+	}
 }
 
 // SetApply wires the engine reapply callback (called once at wiring time).

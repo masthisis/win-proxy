@@ -1,0 +1,34 @@
+proxies:
+    - name: test
+      type: vless
+      server: 192.0.2.10
+      port: 443
+      uuid: 11111111-2222-4333-8444-555555555555
+      udp: true
+      encryption: mlkem768x25519plus.native.0rtt.--AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA
+      network: splithttp
+      splithttp-opts:
+        path: /
+        host: cdn-test.example
+      tls: true
+      servername: cdn-test.example
+      client-fingerprint: chrome
+      alpn:
+        - h2
+        - http/1.1
+    - name: test-h3
+      type: vless
+      server: 192.0.2.20
+      port: 443
+      uuid: 11111111-2222-4333-8444-555555555555
+      udp: true
+      encryption: mlkem768x25519plus.native.0rtt.--AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA
+      network: splithttp
+      splithttp-opts:
+        path: /
+        host: cdn-test.example
+      tls: true
+      servername: cdn-test.example
+      client-fingerprint: chrome
+      alpn:
+        - h3

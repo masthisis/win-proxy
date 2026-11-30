@@ -517,3 +517,49 @@ func TestGenerateClash_BypassPlacement(t *testing.T) {
 		t.Fatalf("without MATCH the bypass must append after user rules (user=%d ir=%d):\n%s", user, ir2, out2)
 	}
 }
+
+// TestGenerateClash_SplithttpNormalized (user-reported): a full Clash
+// document carrying Xray-style `network: splithttp` proxies — healthy in
+// v2rayNG, dead here because mihomo implements the transport as "xhttp"
+// only — must be rewritten during the splice while everything else stays
+// verbatim.
+func TestGenerateClash_SplithttpNormalized(t *testing.T) {
+	gen := newGenForTest(t, "cccc",
+		profile.Profile{ID: "cccc", Name: "Clashy", Kind: profile.KindClash},
+	)
+	doc := `proxies:
+  - name: xnode
+    type: vless
+    server: s.example
+    port: 443
+    uuid: 11111111-2222-4333-8444-555555555555
+    encryption: mlkem768x25519plus.native.0rtt.--AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA
+    network: splithttp
+    splithttp-opts:
+      path: /
+      host: cdn.example
+    tls: true
+    servername: cdn.example
+rules:
+  - MATCH,DIRECT
+`
+	if err := os.WriteFile(gen.Profiles.ClashPathFor("cccc"), []byte(doc), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	out, err := gen.Generate()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(out, "splithttp") {
+		t.Fatalf("generated clash config still contains splithttp:\n%s", out)
+	}
+	if !strings.Contains(out, "network: xhttp") || !strings.Contains(out, "xhttp-opts:") {
+		t.Fatalf("generated clash config missing xhttp naming:\n%s", out)
+	}
+	if !strings.Contains(out, "mlkem768x25519plus") || !strings.Contains(out, "cdn.example") {
+		t.Fatalf("normalization dropped user fields:\n%s", out)
+	}
+	if !strings.Contains(out, "name: xnode") {
+		t.Fatalf("user proxy lost from output:\n%s", out)
+	}
+}
