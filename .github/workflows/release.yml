@@ -12,12 +12,13 @@ concurrency:
   group: release-${{ github.ref }}
   cancel-in-progress: false
 
+env:
+  MIHOMO_TAG: v1.19.34
+
 jobs:
-  release:
-    name: Build & publish (Windows x64)
+  build-windows:
+    name: Build (Windows x64)
     runs-on: windows-latest
-    env:
-      MIHOMO_TAG: v1.19.34
     steps:
       - name: Checkout (full history for release notes)
         uses: actions/checkout@v7
@@ -122,7 +123,7 @@ jobs:
             choco install nsis -y --no-progress --limit-output | Out-Null
             $exe = $cands | Where-Object { Test-Path $_ } | Select-Object -First 1
           }
-          if (-not $exe -or -not (Test-Path $exe)) { throw "makensis unavailable" }
+          if (-not $exe -or (-not (Test-Path $exe))) { throw "makensis unavailable" }
           "path=$exe" >> $env:GITHUB_OUTPUT
           Write-Host "makensis: $exe"
 
@@ -178,18 +179,194 @@ jobs:
           Compress-Archive -Path release/NeuroRift -DestinationPath $zip -CompressionLevel Optimal
           Get-Item $zip | Select-Object Name, Length
 
-      - name: Compute SHA256 checksums
-        shell: pwsh
+      - name: Upload artifacts for publish job
+        uses: actions/upload-artifact@v7
+        with:
+          name: release-windows-x64
+          path: |
+            NeuroRift-*-windows-x64-setup.exe
+            NeuroRift-*-windows-x64.zip
+          if-no-files-found: error
+          retention-days: 3
+
+  build-linux:
+    name: Build (Linux x64)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Resolve version from tag
         run: |
-          $ErrorActionPreference = "Stop"
-          Copy-Item "build/bin/NeuroRift-$env:VERSION-windows-x64-setup.exe" .
-          $files = Get-ChildItem -File | Where-Object { $_.Name -match '^NeuroRift-.*\.(zip|exe)$' }
-          $lines = $files | ForEach-Object {
-            $h = (Get-FileHash $_.FullName -Algorithm SHA256).Hash.ToLower()
-            "$h  $($_.Name)"
-          }
-          $lines | Set-Content checksums-windows-x64.txt
-          Get-Content checksums-windows-x64.txt
+          VERSION="${GITHUB_REF_NAME#v}"
+          echo "VERSION=$VERSION" >> "$GITHUB_ENV"
+
+      - name: Set up Go
+        uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+
+      - name: Set up Node
+        uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Install Linux webview dependencies (Wails v3 GTK/WebKit)
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            libgtk-4-dev libwebkitgtk-6.0-dev
+
+      - name: Type-check and build frontend
+        working-directory: frontend
+        run: |
+          npm ci --no-audit --no-fund
+          npm run build
+
+      - name: Build production binary
+        run: |
+          go build -tags production -trimpath -buildvcs=false \
+            -ldflags "-w -s -X github.com/neurorift/neurorift/internal/nr.Version=$VERSION" \
+            -o build/bin/neurorift .
+
+      - name: Download mihomo core ($MIHOMO_TAG, direct release URL — no API)
+        run: |
+          curl -fsSL -o mihomo.gz \
+            "https://github.com/MetaCubeX/mihomo/releases/download/$MIHOMO_TAG/mihomo-linux-amd64-$MIHOMO_TAG.gz"
+          mkdir -p core_stage
+          gunzip -c mihomo.gz > core_stage/mihomo
+          chmod +x core_stage/mihomo
+          ./core_stage/mihomo -v
+
+      - name: Assemble portable distribution
+        run: |
+          set -e
+          root=release/NeuroRift-linux-x64
+          mkdir -p "$root/core"
+          cp build/bin/neurorift "$root/neurorift"
+          cp core_stage/mihomo "$root/core/mihomo"
+          # Issue #18: the archive IS the portable distribution — all state
+          # stays next to the binary.
+          printf '%s\n' '# NeuroRift portable mode marker (issue #18): all state lives in ./data next to neurorift. Delete this file to revert to ~/.local/share/NeuroRift.' > "$root/portable.flag"
+          cp README.md LICENSE TROUBLESHOOTING.md "$root/"
+          cp docs/CHANGELOG.md "$root/CHANGELOG.md"
+          chmod +x "$root/neurorift" "$root/core/mihomo"
+
+      - name: Create portable tarball
+        run: |
+          tar -czf "NeuroRift-$VERSION-linux-x64.tar.gz" -C release NeuroRift-linux-x64
+          ls -l "NeuroRift-$VERSION-linux-x64.tar.gz"
+
+      - name: Upload artifacts for publish job
+        uses: actions/upload-artifact@v7
+        with:
+          name: release-linux-x64
+          path: NeuroRift-*-linux-x64.tar.gz
+          if-no-files-found: error
+          retention-days: 3
+
+  build-macos:
+    name: Build (macOS arm64 + amd64)
+    runs-on: macos-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Resolve version from tag
+        run: |
+          VERSION="${GITHUB_REF_NAME#v}"
+          echo "VERSION=$VERSION" >> "$GITHUB_ENV"
+
+      - name: Set up Go
+        uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+
+      - name: Set up Node
+        uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Type-check and build frontend
+        working-directory: frontend
+        run: |
+          npm ci --no-audit --no-fund
+          npm run build
+
+      - name: Build production binaries (arm64 native, amd64 cross)
+        run: |
+          go build -tags production -trimpath -buildvcs=false \
+            -ldflags "-w -s -X github.com/neurorift/neurorift/internal/nr.Version=$VERSION" \
+            -o build/bin/neurorift-arm64 .
+          CGO_ENABLED=1 GOARCH=amd64 go build -tags production -trimpath -buildvcs=false \
+            -ldflags "-w -s -X github.com/neurorift/neurorift/internal/nr.Version=$VERSION" \
+            -o build/bin/neurorift-amd64 .
+
+      - name: Download mihomo cores ($MIHOMO_TAG, direct release URL — no API)
+        run: |
+          set -e
+          mkdir -p core_stage
+          for arch in arm64 amd64; do
+            curl -fsSL -o "mihomo-$arch.gz" \
+              "https://github.com/MetaCubeX/mihomo/releases/download/$MIHOMO_TAG/mihomo-darwin-$arch-$MIHOMO_TAG.gz"
+            gunzip -c "mihomo-$arch.gz" > "core_stage/mihomo-$arch"
+            chmod +x "core_stage/mihomo-$arch"
+          done
+
+      - name: Assemble portable distributions
+        run: |
+          set -e
+          for arch in arm64 amd64; do
+            root="release/NeuroRift-macos-$arch"
+            mkdir -p "$root/core"
+            cp "build/bin/neurorift-$arch" "$root/neurorift"
+            cp "core_stage/mihomo-$arch" "$root/core/mihomo"
+            printf '%s\n' '# NeuroRift portable mode marker (issue #18): all state lives in ./data next to neurorift. Delete this file to revert to ~/Library/Application Support/NeuroRift.' > "$root/portable.flag"
+            cp README.md LICENSE TROUBLESHOOTING.md "$root/"
+            cp docs/CHANGELOG.md "$root/CHANGELOG.md"
+            chmod +x "$root/neurorift" "$root/core/mihomo"
+          done
+
+      - name: Create portable zips
+        run: |
+          set -e
+          for arch in arm64 amd64; do
+            ditto -c -k --sequesterRsrc --keepParent \
+              "release/NeuroRift-macos-$arch" "NeuroRift-$VERSION-macos-$arch.zip"
+          done
+          ls -l NeuroRift-*-macos-*.zip
+
+      - name: Upload artifacts for publish job
+        uses: actions/upload-artifact@v7
+        with:
+          name: release-macos
+          path: NeuroRift-*-macos-*.zip
+          if-no-files-found: error
+          retention-days: 3
+
+  publish:
+    name: Publish GitHub Release
+    needs: [build-windows, build-linux, build-macos]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download all artifacts
+        uses: actions/download-artifact@v7
+        with:
+          path: dist
+
+      - name: Collect files and compute SHA256 checksums
+        run: |
+          set -e
+          mkdir -p out
+          find dist -type f \( -name 'NeuroRift-*' -o -name 'checksums*' \) -exec mv {} out/ \;
+          cd out
+          ls -l
+          sha256sum NeuroRift-* | tee checksums.txt
+          mv checksums.txt checksums-all-platforms.txt
 
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@v3
@@ -199,25 +376,42 @@ jobs:
           prerelease: ${{ contains(github.ref_name, '-') }}
           generate_release_notes: true
           body: |
-            Windows x64 build of NeuroRift ${{ github.ref_name }}.
+            NeuroRift ${{ github.ref_name }} — Windows x64, Linux x64 and
+            macOS (arm64 + amd64) builds.
 
-            **Recommended: the installer.** Download
+            **Windows — recommended: the installer.** Download
             `NeuroRift-*-windows-x64-setup.exe`, run it and follow the wizard
             (Start Menu + Desktop shortcuts, Add/Remove Programs entry, bundled
             mihomo core and WebView2 runtime check; uninstall keeps your
             profiles and settings). Updating an installed copy: the app checks
             GitHub for new versions and can install them in place.
 
-            **Portable:** `NeuroRift-*-windows-x64.zip` — extract anywhere and
-            run `neurorift.exe`; keep `core/mihomo.exe` next to it for an
-            offline first start. SHA256 sums for all artifacts are in
-            `checksums-windows-x64.txt`.
+            **Windows portable:** `NeuroRift-*-windows-x64.zip` — extract
+            anywhere and run `neurorift.exe`; keep `core/mihomo.exe` next to
+            it for an offline first start.
 
-            Both builds are unsigned — SmartScreen may ask for confirmation;
-            choose **More info → Run anyway** (see TROUBLESHOOTING.md). Full
-            changes: [CHANGELOG.md](blob/main/docs/CHANGELOG.md).
+            **Linux x64:** `NeuroRift-*-linux-x64.tar.gz` — extract anywhere
+            and run `neurorift` (needs GTK4/WebKitGTK 6 on the system).
+            System proxy follows GNOME/gsettings; the core dies with the app
+            (PDEATHSIG). TUN mode needs root — run the whole app elevated or
+            use system-proxy mode.
+
+            **macOS:** `NeuroRift-*-macos-arm64.zip` (Apple Silicon) or
+            `NeuroRift-*-macos-amd64.zip` (Intel) — extract, then remove the
+            quarantine attribute: `xattr -dr com.apple.quarantine
+            NeuroRift-macos-*/neurorift`. System proxy uses networksetup per
+            network service.
+
+            SHA256 sums for every artifact are in
+            `checksums-all-platforms.txt`. Windows builds are unsigned —
+            SmartScreen may ask for confirmation; choose **More info → Run
+            anyway** (see TROUBLESHOOTING.md). Full changes:
+            [CHANGELOG.md](blob/main/docs/CHANGELOG.md).
           fail_on_unmatched_files: true
           files: |
-            NeuroRift-*-windows-x64-setup.exe
-            NeuroRift-*-windows-x64.zip
-            checksums-windows-x64.txt
+            out/NeuroRift-*-windows-x64-setup.exe
+            out/NeuroRift-*-windows-x64.zip
+            out/NeuroRift-*-linux-x64.tar.gz
+            out/NeuroRift-*-macos-arm64.zip
+            out/NeuroRift-*-macos-amd64.zip
+            out/checksums-all-platforms.txt

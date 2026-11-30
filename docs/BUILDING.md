@@ -149,3 +149,56 @@ Release builds have no console. Three mechanisms make failures visible
 When a user reports "it does not open", ask for both log files:
 `%APPDATA%\NeuroRift\logs\startup.log` and `neurorift.log` — and point
 them at TROUBLESHOOTING.md.
+
+
+## Linux build (GTK4 / WebKitGTK 6, x64 or arm64)
+
+v2.0.0 adds first-class Linux builds (#19). Unlike Windows, the Linux
+webview shell needs the system GTK/WebKit headers at build time:
+
+```bash
+# Debian/Ubuntu (24.04+)
+sudo apt-get install -y libgtk-4-dev libwebkitgtk-6.0-dev
+# Fedora: sudo dnf install gtk4-devel webkitgtk6-devel
+
+cd frontend && npm install && npm run build && cd ..
+
+go build -tags production -trimpath -buildvcs=false \
+  -ldflags "-w -s -X github.com/neurorift/neurorift/internal/nr.Version=2.0.0" \
+  -o bin/neurorift .
+```
+
+Runtime: GTK4 + WebKitGTK 6 (present on any current GNOME desktop).
+The mihomo core lands in `<data>/core/mihomo` on first start (download per
+settings), or ship `core/mihomo` next to the binary for offline starts.
+The core is spawned with `PDEATHSIG` — it dies with the GUI whatever
+happens to the GUI. System proxy follows GNOME/gsettings (every glib-based
+desktop); KDE Plasma and bare window managers report "unsupported backend"
+rather than half-write kioslaverc. TUN mode needs `CAP_NET_ADMIN` — run
+the app elevated (pkexec/sudo) for TUN, or use system-proxy mode.
+
+## macOS build (arm64 native / amd64 cross)
+
+```bash
+cd frontend && npm install && npm run build && cd ..
+
+go build -tags production -trimpath -buildvcs=false \
+  -ldflags "-w -s -X github.com/neurorift/neurorift/internal/nr.Version=2.0.0" \
+  -o bin/neurorift-arm64 .
+
+CGO_ENABLED=1 GOARCH=amd64 go build -tags production ... \
+  -o bin/neurorift-amd64 .
+```
+
+Xcode command line tools provide WKWebView. Unsigned builds: remove the
+quarantine attribute before first run —
+`xattr -dr com.apple.quarantine <NeuroRift dir>`. System proxy uses
+`networksetup` per network service; autostart registers a LaunchAgent via
+the Wails manager.
+
+## CI / Release matrix (#19)
+
+`ci.yml` runs the test job on Ubuntu AND macOS legs (per-OS native platform
+vetting of `internal/...`); `release.yml` builds Windows x64 (NSIS + zip),
+Linux x64 (tar.gz) and macOS arm64+amd64 (zips) and publishes one release
+with `checksums-all-platforms.txt`.

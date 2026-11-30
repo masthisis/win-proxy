@@ -16,8 +16,12 @@ concurrency:
 
 jobs:
   test:
-    name: Test (Ubuntu)
-    runs-on: ubuntu-latest
+    name: Test (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
     steps:
       - name: Checkout
         uses: actions/checkout@v7
@@ -47,6 +51,13 @@ jobs:
           # them back in the callback is the canonical Win32 pattern (Wails'
           # own w32 package does the same); vet cannot prove those safe.
           GOOS=windows CGO_ENABLED=0 go vet -unsafeptr=false ./...
+
+      - name: Vet (native platform backends — issue #19)
+        run: |
+          # The per-OS platform layer (linux on the ubuntu leg, darwin on the
+          # macOS leg) compiles and vets natively; the full native build of
+          # the webview shell is proven by the Release workflow's per-OS jobs.
+          CGO_ENABLED=0 go vet -unsafeptr=false ./internal/...
 
       - name: Unit tests
         run: |
@@ -120,7 +131,7 @@ jobs:
             choco install nsis -y --no-progress --limit-output | Out-Null
             $exe = $cands | Where-Object { Test-Path $_ } | Select-Object -First 1
           }
-          if (-not $exe -or -not (Test-Path $exe)) { throw "makensis unavailable" }
+          if (-not $exe -or (-not (Test-Path $exe))) { throw "makensis unavailable" }
           "path=$exe" >> $env:GITHUB_OUTPUT
           Write-Host "makensis: $exe"
 

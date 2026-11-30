@@ -11,6 +11,7 @@ package platform
 import (
 	"errors"
 	"fmt"
+	"os/exec"
 	"syscall"
 	"time"
 
@@ -222,3 +223,7 @@ func notifyWinINet() error {
 func isElevated() bool {
 	return windows.GetCurrentProcessToken().IsElevated()
 }
+
+// prepareSpawn is a no-op on Windows: the kill guarantee is the job object
+// attached AFTER Start (AttachKillOnCloseJob).
+func prepareSpawn(*exec.Cmd) {}
