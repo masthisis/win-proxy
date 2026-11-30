@@ -7,7 +7,9 @@ the standard workflow: issue → branch → PR → CI → squash-merge, followed
 release train (version bump, changelog, tag). This file is kept in sync
 whenever issues close.
 
-Released: v1.19.0 (2026-11-30) — one-file portable backup & restore +
+Released: v2.0.0 (2026-11-30) — the cross-platform era: Linux + macOS
+parity builds (#19, PR #145); v1.20.0 country bypass presets (#131);
+v1.19.0 (2026-11-30) — one-file portable backup & restore +
 NeuroRift brand identity (#132); v1.18.1 stability hotfix (#135); v1.18.0
 (2026-11-30) true mobile compact design (#128). v1.17.0 (2026-11-25) — Stitch Adaptive Cockpit redesign (#123),
 country routing picker (#122), traffic-widget schema fix (#121). v1.16.0 —
