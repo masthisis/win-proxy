@@ -7,7 +7,9 @@ the standard workflow: issue → branch → PR → CI → squash-merge, followed
 release train (version bump, changelog, tag). This file is kept in sync
 whenever issues close.
 
-Released: v1.17.0 (2026-11-25) — Stitch Adaptive Cockpit redesign (#123),
+Released: v1.19.0 (2026-11-30) — one-file portable backup & restore +
+NeuroRift brand identity (#132); v1.18.1 stability hotfix (#135); v1.18.0
+(2026-11-30) true mobile compact design (#128). v1.17.0 (2026-11-25) — Stitch Adaptive Cockpit redesign (#123),
 country routing picker (#122), traffic-widget schema fix (#121). v1.16.0 —
 scriptable rules (#17). v1.15.0 — proxy chains (前置/落地, #107). v1.14.0 (2026-11-24) —
 awesome-tools client parity: share links + QR (#102), backup & restore
@@ -16,6 +18,28 @@ database manager (#106). v1.13.0 (2026-11-24)
 — v2rayNG settings parity (#96) + custom subscription headers (#75);
 v1.12.0 WireGuard import; v1.11.0 (2026-11-22) PAC mode; v1.10.0 TUN service
 complete (#14 done); v1.9.0 TUN service foundation; v1.8.0 sing-box import.
+
+### 0-septies. #132 — one-file portable backup & restore (Throne parity)
+
+> **LANDED — ships in v1.19.0 (PR #141).** Single `*.nrbackup` JSON file
+> (settings + all profiles + materialized content) with atomic write and a
+> full-replace restore (content re-decode, corrupt entries skipped with a
+> count, settings hot-applied); native `.nrbackup` pick dialog, Settings
+> Backup section (en+fa), round-trip tested in `backup_test.go`. Supersedes
+> the v1.14.0 zip backup with a portable single file. The NeuroRift logo,
+icon set and README identity ship in the same release.
+
+### 0-sexies. #139 — WireGuard configuration import & management
+
+> **LANDED — shipped as v1.12.0 (commit 07d888f, closes the #91 precursor);
+> re-verified against #139's full contract on 2026-11-30.** Standard
+> wg-quick `.conf` files (paste, clipboard, file picker, QR) import as
+> native mihomo `wireguard` nodes: single-peer simplified syntax,
+> multi-peer full `peers:` syntax, AmneziaWG `amnezia-wg-option`,
+> DNS→remote-dns-resolve, MTU, PSK, keepalive, IPv6 addresses, endpoint
+> domains; nodes join the Proxies view, latency testing and url-test
+> groups; wg-quick export back out via Share (#102). OpenVPN stays out of
+> scope (owner decision 2026-11-23).
 
 ### 0-quinquies. #121–#123 — owner chat directives 2026-11-25
 
