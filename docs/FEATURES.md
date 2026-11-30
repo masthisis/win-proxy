@@ -7,6 +7,7 @@ Comparison against the tools NeuroRift replaces or borrows from.
 
 | Feature | Clash for Windows | v2rayN / Happ | NeuroRift |
 | --- | --- | --- | --- |
+| **Platforms** | Windows | Windows | ✅ Windows x64 (installer/portable) + Linux x64 + macOS arm64/amd64 (#19, v2.0.0) |
 | Clash YAML configs (full passthrough) | ✅ | ❌ | ✅ |
 | VMess | ❌ (classic clash only) | ✅ | ✅ |
 | VLESS + REALITY (pbk/sid, vision flow) | ❌ | ✅ | ✅ |
