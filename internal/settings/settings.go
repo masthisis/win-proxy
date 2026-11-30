@@ -98,6 +98,18 @@ type RoutingOverride struct {
 	Target string `json:"target"`
 }
 
+// Routing is the country-bypass preset group (#131, Throne parity).
+type Routing struct {
+	// Bypass lists countries whose domestic traffic stays DIRECT:
+	// values "cn" | "ir" | "ru" (case-insensitive, order preserved —
+	// rendered in list order). Each selected country injects
+	// GEOSITE,<category>,DIRECT + GEOIP,<CC>,DIRECT rules immediately
+	// before the terminal MATCH rule, never before user rules — an
+	// explicit user routing override always wins over the blanket
+	// bypass (least surprise).
+	Bypass []string `json:"bypass"`
+}
+
 // ProxyChain is one user-defined two-hop chain (issue #107, v2rayN
 // 前置/落地代理 parity): the landing node `Node` is dialed THROUGH the
 // front node `Via` (mihomo `dialer-proxy`). At config generation the
@@ -381,10 +393,15 @@ type Settings struct {
 	// RuleScripts are user JavaScript snippets compiled to rule lines
 	// (#17): rendered below the routing overrides, above the catch-all.
 	RuleScripts []RuleScript `json:"ruleScripts"`
-	// BypassCN routes mainland-China traffic DIRECT (v2rayNG "bypass
-	// mainland" parity, issue #96): GEOSITE,cn + GEOIP,CN. Placed after
-	// the LAN block and BEFORE the user overrides (#50 wins on conflict).
-	BypassCN bool `json:"bypassCN"`
+	// Routing holds the country-bypass presets (#131): one click keeps
+	// China / Iran / Russia domestic traffic DIRECT (Throne parity).
+	// Injected immediately before the terminal MATCH rule — never
+	// before user rules.
+	Routing Routing `json:"routing"`
+	// BypassCN is the legacy flat China bypass bool (#96). Read-only
+	// migration input for Routing.Bypass (#131); validate() always
+	// clears it once the list form is authoritative.
+	BypassCN bool `json:"bypassCN,omitempty"`
 	// Geo selects the geodata mirror preset and drives the manual
 	// "update geo now" action (issue #106).
 	Geo Geo `json:"geo"`
@@ -404,80 +421,81 @@ type Settings struct {
 
 // Default returns the factory settings.
 func Default() Settings {
-        return Settings{
-                Language:           "en",
-                StartMinimized:     false,
-                AutoConnect:        true,
-                SystemProxyOnStart: false,
-                AllowLan:           false,
-                Mode:               "rule",
-                ProxyMode:          "", // legacy installs derive startup from systemProxyOnStart
-                Ports:              Ports{Mixed: 7897, Controller: 9097, SpeedTest: 19097},
-                Test: Test{
-                        URL:             "https://www.gstatic.com/generate_204",
-                        TimeoutMS:       5000,
-                        SpeedURL:        "https://speed.cloudflare.com/__down?bytes=50000000",
-                        SpeedUploadURL:  "https://speed.cloudflare.com/__up",
-                        SpeedStreams:    4,
-                        SpeedMaxSeconds: 15,
-                        SpeedMaxMB:      50,
-                        UploadTest:      true,
-                },
-                Failover: Failover{
-                        Enable:      true,
-                        IntervalSec: 60,
-                        TimeoutMS:   5000,
-                        Strikes:     3,
-                        CooldownSec: 120,
-                },
-                Core: Core{
-                        Channel:         "stable",
-                        AutoUpdate:      true,
-                        UpdateIntervalH: 24,
-                        GhProxyPrefix:   "",
-                },
-                DNS: DNS{
-                        Override: true,
-                        Nameservers: []string{
-                                "https://dns.cloudflare.com/dns-query",
-                                "https://dns.google/dns-query",
-                        },
-                        Mode: "fake-ip",
-                        // IPv6 off by default (user report 2026-11): AAAA
-                        // resolution on broken-v6 home links stalls
-                        // connections — v2rayNG ships the same default
-                        // ("UseIPv4"). Users with working IPv6 opt in.
-                        IPv6: false,
-                },
-                Nodes: Nodes{
-                        SmuxProtocol: "smux",
-                },
-                KCP: KCP{
-                        MTU:              1350,
-                        TTI:              50,
-                        UplinkCapacity:   5,
-                        DownlinkCapacity: 20,
-                        Congestion:       false,
-                        WriteBufferMB:    2,
-                        ReadBufferMB:     2,
-                },
-                Sniffer:          Sniffer{Enable: false, TLS: true, HTTP: true, QUIC: false, OverrideDest: false},
-                Tun:              Tun{Enable: false, Stack: "mixed"},
-                Subscription:     Subscription{DefaultIntervalH: 24, UpdateViaProxy: false},
-                Log:              Log{AppLevel: "info", CoreLevel: "info"},
-                PAC:              PAC{Port: 7899, Script: ""},
-                RoutingOverrides: []RoutingOverride{},
-                RuleScripts:      []RuleScript{},
-                UI:               UI{Theme: "dark", Layout: "compact"},
-                ProxyGuard:       ProxyGuard{Enable: false, IntervalSec: 10, KillSwitch: false},
-                Updates:          Updates{AutoCheck: true, IncludePrerelease: false},
-                Reporting:        Reporting{Enable: true, GithubToken: ""},
-                ControllerSecret: "",
-                BypassDomains: []string{
-                        "localhost", "127.*", "10.*", "172.16.*", "172.17.*", "172.18.*",
-                        "172.19.*", "172.2*.*", "172.30.*", "172.31.*", "192.168.*", "<local>",
-                },
-        }
+	return Settings{
+		Language:           "en",
+		StartMinimized:     false,
+		AutoConnect:        true,
+		SystemProxyOnStart: false,
+		AllowLan:           false,
+		Mode:               "rule",
+		ProxyMode:          "", // legacy installs derive startup from systemProxyOnStart
+		Ports:              Ports{Mixed: 7897, Controller: 9097, SpeedTest: 19097},
+		Test: Test{
+			URL:             "https://www.gstatic.com/generate_204",
+			TimeoutMS:       5000,
+			SpeedURL:        "https://speed.cloudflare.com/__down?bytes=50000000",
+			SpeedUploadURL:  "https://speed.cloudflare.com/__up",
+			SpeedStreams:    4,
+			SpeedMaxSeconds: 15,
+			SpeedMaxMB:      50,
+			UploadTest:      true,
+		},
+		Failover: Failover{
+			Enable:      true,
+			IntervalSec: 60,
+			TimeoutMS:   5000,
+			Strikes:     3,
+			CooldownSec: 120,
+		},
+		Core: Core{
+			Channel:         "stable",
+			AutoUpdate:      true,
+			UpdateIntervalH: 24,
+			GhProxyPrefix:   "",
+		},
+		DNS: DNS{
+			Override: true,
+			Nameservers: []string{
+				"https://dns.cloudflare.com/dns-query",
+				"https://dns.google/dns-query",
+			},
+			Mode: "fake-ip",
+			// IPv6 off by default (user report 2026-11): AAAA
+			// resolution on broken-v6 home links stalls
+			// connections — v2rayNG ships the same default
+			// ("UseIPv4"). Users with working IPv6 opt in.
+			IPv6: false,
+		},
+		Nodes: Nodes{
+			SmuxProtocol: "smux",
+		},
+		KCP: KCP{
+			MTU:              1350,
+			TTI:              50,
+			UplinkCapacity:   5,
+			DownlinkCapacity: 20,
+			Congestion:       false,
+			WriteBufferMB:    2,
+			ReadBufferMB:     2,
+		},
+		Sniffer:          Sniffer{Enable: false, TLS: true, HTTP: true, QUIC: false, OverrideDest: false},
+		Tun:              Tun{Enable: false, Stack: "mixed"},
+		Subscription:     Subscription{DefaultIntervalH: 24, UpdateViaProxy: false},
+		Log:              Log{AppLevel: "info", CoreLevel: "info"},
+		PAC:              PAC{Port: 7899, Script: ""},
+		RoutingOverrides: []RoutingOverride{},
+		Routing:          Routing{Bypass: []string{}},
+		RuleScripts:      []RuleScript{},
+		UI:               UI{Theme: "dark", Layout: "compact"},
+		ProxyGuard:       ProxyGuard{Enable: false, IntervalSec: 10, KillSwitch: false},
+		Updates:          Updates{AutoCheck: true, IncludePrerelease: false},
+		Reporting:        Reporting{Enable: true, GithubToken: ""},
+		ControllerSecret: "",
+		BypassDomains: []string{
+			"localhost", "127.*", "10.*", "172.16.*", "172.17.*", "172.18.*",
+			"172.19.*", "172.2*.*", "172.30.*", "172.31.*", "192.168.*", "<local>",
+		},
+	}
 }
 
 // validate clamps every bounded field to a sane range. It never fails;
@@ -600,6 +618,11 @@ func (s *Settings) validate() {
 		s.Subscription.DefaultIntervalH = d.Subscription.DefaultIntervalH
 	}
 	s.RoutingOverrides = sanitizeRoutingOverrides(s.RoutingOverrides)
+	s.Routing.Bypass = sanitizeBypass(s.Routing.Bypass)
+	// #131: the legacy flat bypassCN (#96) is consumed by the manager
+	// migration before validate() ever runs with it; clear it so the
+	// saved document stops carrying the dead flag.
+	s.BypassCN = false
 	s.UI = sanitizeUI(s.UI)
 	s.ProxyChains = sanitizeProxyChains(s.ProxyChains)
 	s.RuleScripts = sanitizeRuleScripts(s.RuleScripts)
@@ -642,6 +665,26 @@ func sanitizeRoutingOverrides(in []RoutingOverride) []RoutingOverride {
 	}
 	if out == nil {
 		out = []RoutingOverride{}
+	}
+	return out
+}
+
+// sanitizeBypass normalizes the routing.bypass list (#131): trim +
+// lowercase, allowlist cn/ir/ru, order preserved, duplicates dropped.
+// Anything else on the wire (a stale UI, an edited file) is dropped — a
+// wrong category name would abort the whole mihomo config load.
+func sanitizeBypass(in []string) []string {
+	out := make([]string, 0, 3)
+	seen := map[string]bool{}
+	for _, c := range in {
+		c = strings.ToLower(strings.TrimSpace(c))
+		switch c {
+		case "cn", "ir", "ru":
+			if !seen[c] {
+				seen[c] = true
+				out = append(out, c)
+			}
+		}
 	}
 	return out
 }
@@ -780,7 +823,7 @@ func NeedsConfigReload(a, b Settings) bool {
 		a.Log.CoreLevel != b.Log.CoreLevel ||
 		a.Test.URL != b.Test.URL ||
 		a.Test.TimeoutMS != b.Test.TimeoutMS ||
-		a.BypassCN != b.BypassCN ||
+		!slicesEqual(a.Routing.Bypass, b.Routing.Bypass) ||
 		a.Nodes != b.Nodes ||
 		a.Sniffer != b.Sniffer ||
 		!kcpEqual(a.KCP, b.KCP) ||

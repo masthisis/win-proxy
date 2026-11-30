@@ -39,6 +39,23 @@ const form = ref<SettingsDoc | null>(null);
 const saving = ref(false);
 const autostart = ref(false);
 
+// ---- routing bypass presets (#131): cn / ir / ru ----
+const BYPASS = ["cn", "ir", "ru"] as const;
+
+function bypassOn(c: string): boolean {
+  return form.value?.routing?.bypass?.includes(c) ?? false;
+}
+
+function toggleBypass(c: string): void {
+  const f = form.value;
+  if (!f) return;
+  if (!f.routing) f.routing = { bypass: [] };
+  if (!f.routing.bypass) f.routing.bypass = [];
+  const i = f.routing.bypass.indexOf(c);
+  if (i >= 0) f.routing.bypass.splice(i, 1);
+  else f.routing.bypass.push(c);
+}
+
 async function loadAutostart(): Promise<void> {
   try {
     autostart.value = await Sys.GetAutostart();
@@ -1492,11 +1509,13 @@ async function setUiLayout(layout: LayoutMode): Promise<void> {
         <div v-if="open.routing" style="margin-top: 12px">
           <p class="hint" style="margin: 0 0 10px">{{ t("settings.routingDesc") }}</p>
 
-          <label class="checkbox" style="margin-bottom: 10px">
-            <input v-model="form.bypassCN" type="checkbox" />
-            <span class="box" />
-            <span>{{ t("settings.bypassCn") }}</span>
-          </label>
+          <div class="row" style="gap: 6px 18px; margin-bottom: 10px; flex-wrap: wrap">
+            <label v-for="c in BYPASS" :key="c" class="checkbox">
+              <input :checked="bypassOn(c)" type="checkbox" @change="toggleBypass(c)" />
+              <span class="box" />
+              <span>{{ t(`settings.bypass.${c}`) }}</span>
+            </label>
+          </div>
 
           <div v-if="!form.routingOverrides?.length" class="dim" style="padding: 6px 0 10px">
             {{ t("settings.routingEmpty") }}

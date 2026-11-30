@@ -367,15 +367,18 @@ func TestGenerateNodes_Sniffer(t *testing.T) {
 	}
 }
 
-// TestGenerateNodes_BypassCN (issue #96): the CN bypass sits after the LAN
-// block and before the user overrides + MATCH.
-func TestGenerateNodes_BypassCN(t *testing.T) {
+// TestGenerateNodes_Bypass (issue #131): enabled countries render their
+// bypass blocks immediately before the terminal MATCH — never before the
+// user's overrides (an explicit override always wins over the blanket
+// bypass). Iran/Russia use the category-ir/category-ru geosite names
+// (verified against v2fly domain-list-community).
+func TestGenerateNodes_Bypass(t *testing.T) {
 	gen := newGenForTest(t, "aaaa",
 		profile.Profile{ID: "aaaa", Name: "Sub", Kind: profile.KindNodes},
 	)
 	st := gen.Settings.Get()
 	st.RoutingOverrides = []settings.RoutingOverride{{Pattern: "example.org", Type: "domain-suffix", Target: "DIRECT"}}
-	st.BypassCN = true
+	st.Routing.Bypass = []string{"cn", "ir", "ru"}
 	gen.Settings.Replace(st)
 
 	out, err := gen.Generate()
@@ -383,15 +386,23 @@ func TestGenerateNodes_BypassCN(t *testing.T) {
 		t.Fatal(err)
 	}
 	lan := strings.Index(out, "IP-CIDR,192.168.0.0/16,DIRECT,no-resolve")
-	cn := strings.Index(out, "GEOSITE,cn,DIRECT")
-	geo := strings.Index(out, "GEOIP,CN,DIRECT,no-resolve")
 	ovr := strings.Index(out, "DOMAIN-SUFFIX,example.org,DIRECT")
+	cn := strings.Index(out, "GEOSITE,cn,DIRECT")
+	cnip := strings.Index(out, "GEOIP,CN,DIRECT,no-resolve")
+	ir := strings.Index(out, "GEOSITE,category-ir,DIRECT")
+	irip := strings.Index(out, "GEOIP,IR,DIRECT,no-resolve")
+	ru := strings.Index(out, "GEOSITE,category-ru,DIRECT")
+	ruip := strings.Index(out, "GEOIP,RU,DIRECT,no-resolve")
 	match := strings.Index(out, "MATCH,")
-	if cn < 0 || geo < 0 {
-		t.Fatalf("CN bypass rules missing:\n%s", out)
+	for _, i := range []int{cn, cnip, ir, irip, ru, ruip} {
+		if i < 0 {
+			t.Fatalf("bypass rules missing:\n%s", out)
+		}
 	}
-	if !(lan < cn && cn < geo && geo < ovr && ovr < match) {
-		t.Errorf("rule order wrong (lan=%d geosite=%d geoip=%d ovr=%d match=%d):\n%s", lan, cn, geo, ovr, match, out)
+	// User rules first, blanket bypass last (right above MATCH), in list order.
+	if !(lan < ovr && ovr < cn && cn < cnip && cnip < ir && ir < irip && irip < ru && ru < ruip && ruip < match) {
+		t.Errorf("rule order wrong (lan=%d ovr=%d cn=%d cnip=%d ir=%d irip=%d ru=%d ruip=%d match=%d):\n%s",
+			lan, ovr, cn, cnip, ir, irip, ru, ruip, match, out)
 	}
 }
 
@@ -405,7 +416,7 @@ func TestGenerateClash_ParityInjection(t *testing.T) {
 	)
 	st := gen.Settings.Get()
 	st.Sniffer = settings.Sniffer{Enable: true, TLS: true}
-	st.BypassCN = true
+	st.Routing.Bypass = []string{"cn"}
 	st.Nodes = settings.Nodes{UDP: true, ClientFingerprint: "firefox"}
 	gen.Settings.Replace(st)
 
@@ -466,5 +477,43 @@ func TestGenerateNodes_IPOverrides(t *testing.T) {
 	}
 	if dom, ip6 := strings.Index(rulesBlock, "DOMAIN-SUFFIX,openai.com"), strings.Index(rulesBlock, "IP-CIDR6,2001:db8"); !(dom < ip6) {
 		t.Errorf("domain-type overrides must precede IP-type overrides:\n%s", rulesBlock)
+	}
+}
+
+// TestGenerateClash_BypassPlacement (issue #131): in a clash document the
+// bypass block is spliced immediately before the terminal MATCH rule (the
+// user's own rules keep winning over the blanket bypass); a document whose
+// rules have no MATCH gets the block appended at the end.
+func TestGenerateClash_BypassPlacement(t *testing.T) {
+	gen := newGenForTest(t, "cccc",
+		profile.Profile{ID: "cccc", Name: "Clashy", Kind: profile.KindClash},
+	)
+	st := gen.Settings.Get()
+	st.Routing.Bypass = []string{"ir"}
+	gen.Settings.Replace(st)
+
+	out, err := gen.Generate()
+	if err != nil {
+		t.Fatal(err)
+	}
+	ir := strings.Index(out, "GEOSITE,category-ir,DIRECT")
+	match := strings.Index(out, "MATCH,DIRECT")
+	if ir < 0 || match < 0 || !(ir < match) {
+		t.Fatalf("bypass must sit before the terminal MATCH (ir=%d match=%d):\n%s", ir, match, out)
+	}
+
+	// No MATCH in the user's rules: the block is appended at the end.
+	noMatch := "proxies:\n  - name: u1\n    type: ss\n    server: s\n    port: 1\n    cipher: aes-128-gcm\n    password: p\nrules:\n  - DOMAIN-SUFFIX,example.org,u1\n"
+	if err := os.WriteFile(gen.Profiles.ClashPathFor("cccc"), []byte(noMatch), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	out2, err := gen.Generate()
+	if err != nil {
+		t.Fatal(err)
+	}
+	user := strings.Index(out2, "DOMAIN-SUFFIX,example.org,u1")
+	ir2 := strings.Index(out2, "GEOSITE,category-ir,DIRECT")
+	if user < 0 || ir2 < 0 || !(user < ir2) {
+		t.Fatalf("without MATCH the bypass must append after user rules (user=%d ir=%d):\n%s", user, ir2, out2)
 	}
 }

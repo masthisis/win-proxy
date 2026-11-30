@@ -46,6 +46,13 @@ func NewManager(path string, b *bus.Bus, log *slog.Logger) *Manager {
 	if cur.Reporting == (Reporting{}) {
 		cur.Reporting = Default().Reporting
 	}
+	// Migration (#131): the flat bypassCN bool (#96) becomes the
+	// routing.bypass list — an existing China bypass keeps working
+	// unchanged. Runs before validate(), which then clears the dead
+	// flag so it is never re-read (an all-off list is final).
+	if len(cur.Routing.Bypass) == 0 && cur.BypassCN {
+		cur.Routing.Bypass = []string{"cn"}
+	}
 	cur.validate()
 	m.cur = cur
 	return m
