@@ -1,5 +1,63 @@
 # Changelog
 
+## v1.18.1 — stability hotfix: orphaned cores, proxy lease, mobile-parity DNS (#135)
+
+A single-pass hotfix for the five symptoms in the 2026-11 user report:
+unstable app, leftovers after close, broken PC internet, mobile-healthy
+configs failing here, subscriptions not updatable while running.
+
+### The core can no longer outlive the app (#135)
+
+The mihomo child ran as a plain process: any hard death of the GUI
+(crash, Task-Manager kill, the single-instance zombie takeover)
+orphaned it — still holding the mixed/controller ports and the TUN
+device, and poisoning the next launch ("sometimes works, sometimes
+doesn't"). Every core spawn now runs inside a Windows job object with
+`JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE` (local runner and TUN service
+supervisor alike): the kernel guarantees the core dies with us.
+
+`Manager.Start` additionally sweeps orphaned mihomo.exe processes
+launched from OUR directories (app data / core / install dirs only —
+foreign mihomo installs are never touched) before spawning, so port
+conflicts from a previous session's leftovers cannot crash-loop the
+new core. The crash-loop guard now marks the engine **failed**
+(previously the UI kept showing "running" over a dead core), and
+readiness gates on the mixed port actually accepting connections.
+
+### The system proxy is a lease, not a conquest (#135)
+
+Enabling the proxy now snapshots the user's pre-NeuroRift
+ProxyServer/ProxyOverride/AutoConfigURL into proxy-snapshot.json.
+Disabling restores them verbatim; a session that dies dirty is
+recovered at the next boot. proxyguard removes OUR stale
+127.0.0.1 entry unconditionally when the engine fails — a foreign
+proxy that took over in the meantime is never touched.
+
+### DNS bootstrap with mobile parity (#135)
+
+Proxy-server domains now resolve through the OS resolver first
+(`proxy-server-nameserver: system`) — exactly what mobile clients on
+the same network do — instead of the plain-UDP 1.1.1.1/8.8.8.8
+bootstrap, which censored ISP links block or poison. The OS resolver
+is also prepended to the nameserver list, Quad9 joins the bootstrap
+resolvers, and DNS IPv6 now defaults off (v2rayNG "UseIPv4" parity;
+broken-v6 home links stall AAAA-dependent connections).
+
+### Subscriptions update while the engine runs (#135)
+
+Fetches use a direct ↔ via-mixed-port fallback chain (whichever order
+updateViaProxy picks, the other path is the retry), and all atomic
+writes (runtime config, providers, clash profiles) go through the new
+internal/fsutil package, which retries renames against Windows
+sharing violations and falls back to an in-place write instead of
+failing the update.
+
+### Faster, honest stops
+
+Windows `Runner.Stop()` no longer burns 3 seconds on a SIGTERM that Go
+cannot deliver to a Windows process before terminating the core — app
+quit, core restart and core updates are now immediate.
+
 ## v1.18.0 — true mobile compact design: the no-shrink law (#128)
 
 Owner feedback on the v1.17.0 compact shell: it was a **scaled-down
