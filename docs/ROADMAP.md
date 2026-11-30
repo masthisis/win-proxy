@@ -205,6 +205,17 @@ same subscriptions.
 ## Agent-filed backlog (after the user-requested set, or as small
 companion items when a cycle has capacity left)
 
+- **#152 — DNS override panel** (nameserver-policy / hosts / fake-ip-filter
+  editor, Clash Verge Rev + v2rayN parity) — filed 2026-12-01 with the full
+  verified schema from wiki.metacubex.one/en/config/dns (nameserver-policy
+  domain/geosite/rule-set forms, fallback-filter, hosts, fake-ip-filter
+  modes). Split DNS is the top power-feature gap for the #131 preset
+  audiences; configgen splices the user block only when the master toggle is
+  on (byte-identical output when off).
+- **#153 — global hotkeys** (toggle system proxy / TUN / show-hide window,
+  v2rayN parity) — filed 2026-12-01; Windows RegisterHotKey + bus dispatch
+  through the existing tray-action paths, macOS Carbon / Linux XGrabKey
+  paths, conflict surfacing, unregisters on exit.
 - **#119 — schedule-based routing** (time-window actions: profiles/mode/
   scripts; filed 2026-11-25 as the #17 follow-up — verified mihomo has no
   time-based rule type, so time routing must be client-side; acceptance
