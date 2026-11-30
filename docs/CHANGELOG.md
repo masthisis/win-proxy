@@ -1,5 +1,33 @@
 # Changelog
 
+## v1.20.0 — country bypass presets: China / Iran / Russia (#131)
+
+One click keeps domestic traffic DIRECT (Throne parity) — no more
+hand-editing a Clash profile to add `GEOSITE,cn,DIRECT`.
+
+Settings → Routing gains three checkboxes: **Bypass China / Bypass Iran /
+Bypass Russia** (en + fa). Each selected country injects its bypass rules
+into EVERY generated runtime config — both the nodes-kind (subscriptions)
+and the clash-kind (full YAML) shapes:
+
+- `cn` → `GEOSITE,cn,DIRECT` + `GEOIP,CN,DIRECT,no-resolve`
+- `ir` → `GEOSITE,category-ir,DIRECT` + `GEOIP,IR,DIRECT,no-resolve`
+- `ru` → `GEOSITE,category-ru,DIRECT` + `GEOIP,RU,DIRECT,no-resolve`
+
+Category names are verified against v2fly's domain-list-community
+(plain `ir`/`ru` categories do not exist — a wrong name aborts the whole
+mihomo config load). The placement follows the issue contract: **immediately
+before the terminal MATCH rule, never before user rules** — your own
+routing overrides and rule scripts always win over the blanket bypass
+(this also fixes the old #96 placement where the blanket CN bypass could
+shadow an explicit user override). Clash documents without a MATCH rule
+get the block appended at the end.
+
+The settings gain a `routing.bypass` list (allowlist cn/ir/ru, order
+preserved and rendered in order, deduped on save); legacy installs with
+the flat `bypassCN` flag migrate to `["cn"]` on load. Toggling any of the
+three hot-reloads the core config like every other routing change.
+
 ## v1.19.0 — one-file backup & restore, NeuroRift brand identity (#132)
 
 Move between machines — or fully restore after a reinstall — with a single
