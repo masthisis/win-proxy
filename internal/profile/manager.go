@@ -331,8 +331,7 @@ func (m *Manager) Remove(ctx context.Context, id string) error {
 // selects DefaultUserAgent (issue #75); headers is the optional extra-header
 // map (custom-header half of #75).
 func (m *Manager) AddFromURL(ctx context.Context, rawURL, name, userAgent string, headers map[string]string) (*Summary, error) {
-	fetcher := m.newFetcher(userAgent, headers)
-	resp, err := fetcher.Fetch(ctx, rawURL)
+	resp, err := m.fetchWithFallback(ctx, rawURL, userAgent, headers)
 	if err != nil {
 		return nil, err
 	}
@@ -588,8 +587,7 @@ func (m *Manager) Update(ctx context.Context, id string) (*Summary, error) {
 		}
 	default: // subscriptions
 		m.progress(id, PhaseFetching, p.Source)
-		fetcher := m.newFetcher(p.UserAgent, p.Headers)
-		resp, err := fetcher.Fetch(ctx, p.Source)
+		resp, err := m.fetchWithFallback(ctx, p.Source, p.UserAgent, p.Headers)
 		if err != nil {
 			return nil, m.updateFailed(id, err)
 		}
@@ -766,6 +764,38 @@ func (m *Manager) newFetcher(userAgent string, headers map[string]string) *Fetch
 	f.UserAgent = strings.TrimSpace(userAgent)
 	f.Headers = headers
 	return f
+}
+
+// fetchWithFallback downloads a subscription with a direct/proxy fallback
+// chain (user report 2026-11: "it could not update the subscription
+// directly when the app is running"). Whichever order the updateViaProxy
+// setting picks, the OTHER path is the retry: a panel blocked on the direct
+// route (censored network) succeeds via the running core, and a fetch that
+// fails through a dead node succeeds direct. One clean error names both
+// attempts when neither works.
+func (m *Manager) fetchWithFallback(ctx context.Context, url, userAgent string, headers map[string]string) (*FetchResponse, error) {
+	s := m.settings.Get()
+	mixed := fmt.Sprintf("http://127.0.0.1:%d", s.Ports.Mixed)
+	direct := NewFetcher("", 30*time.Second)
+	viaProxy := NewFetcher(mixed, 30*time.Second)
+	for _, f := range []*Fetcher{direct, viaProxy} {
+		f.UserAgent = strings.TrimSpace(userAgent)
+		f.Headers = headers
+	}
+	primary, secondary := direct, viaProxy
+	if s.Subscription.UpdateViaProxy {
+		primary, secondary = viaProxy, direct
+	}
+
+	resp, err1 := primary.Fetch(ctx, url)
+	if err1 == nil {
+		return resp, nil
+	}
+	resp, err2 := secondary.Fetch(ctx, url)
+	if err2 == nil {
+		return resp, nil
+	}
+	return nil, fmt.Errorf("subscription unreachable both direct and via proxy (direct: %v; via proxy: %v)", err1, err2)
 }
 
 func (m *Manager) emitList() {

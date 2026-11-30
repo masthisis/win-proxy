@@ -139,6 +139,16 @@ func NewContainer() (*Container, error) {
 	// show which layout was active (issue #18).
 	logger.Info("data root", "dir", paths.Root, "portable", paths.Portable)
 
+	// Proxy lease (user report 2026-11: "it messed up my entire pc
+	// internet"): a previous session that died while OUR system proxy
+	// was enabled left the machine routing through a dead 127.0.0.1
+	// port. Recover the user's original settings at every boot; without
+	// a lease file this is a no-op.
+	platform.SetSnapshotDir(paths.Root)
+	if err := platform.RecoverSystemProxy(); err != nil {
+		logger.Warn("proxy lease recovery failed", "err", err)
+	}
+
 	// --- subsystems ------------------------------------------------------
 	b := bus.New(logger)
 	set := settings.NewManager(paths.Settings, b, logger)

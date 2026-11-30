@@ -12,6 +12,7 @@ import (
 	"errors"
 	"fmt"
 	"syscall"
+	"time"
 
 	"golang.org/x/sys/windows"
 	"golang.org/x/sys/windows/registry"
@@ -31,6 +32,24 @@ func setSystemProxy(enabled bool, server, bypass string) error {
 	defer k.Close()
 
 	if enabled {
+		// Lease the user's current settings: only record the FIRST enable
+		// (a snapshot already on disk holds the true pre-state) so repeated
+		// toggles cannot clobber it. Restore happens on disable / next boot.
+		if loadSnapshot() == nil {
+			prev, perr := getSystemProxy()
+			if perr != nil {
+				prev = SysProxyState{}
+			}
+			pac, _ := getPACAutoconfig()
+			saveSnapshot(ProxySnapshot{
+				TakenAt:     time.Now(),
+				OurServer:   server,
+				PrevEnabled: prev.Enabled,
+				PrevServer:  prev.Server,
+				PrevBypass:  prev.Bypass,
+				PrevPAC:     pac,
+			})
+		}
 		if err := k.SetStringValue("ProxyServer", server); err != nil {
 			return err
 		}
@@ -42,10 +61,90 @@ func setSystemProxy(enabled bool, server, bypass string) error {
 		if err := k.SetDWordValue("ProxyEnable", 1); err != nil {
 			return err
 		}
-	} else if err := k.SetDWordValue("ProxyEnable", 0); err != nil {
+		return notifyWinINet()
+	}
+	return restoreProxyFromSnapshot()
+}
+
+// restoreProxyFromSnapshot is the disable path: when we hold a lease and
+// the registry still carries OUR values, the user's pre-NeuroRift settings
+// are written back verbatim (a foreign proxy that took over meanwhile is
+// left untouched). No lease = legacy plain disable.
+func restoreProxyFromSnapshot() error {
+	k, kerr := registry.OpenKey(registry.CURRENT_USER, internetSettingsPath, registry.SET_VALUE)
+	if kerr != nil {
+		return fmt.Errorf("open internet settings: %w", kerr)
+	}
+	defer k.Close()
+	snap := loadSnapshot()
+	if snap == nil {
+		return k.SetDWordValue("ProxyEnable", 0)
+	}
+	cur, _ := getSystemProxy()
+	if !restoreDecision(cur, snap) {
+		clearSnapshot() // foreign proxy is live — keep it, drop our lease
+		return k.SetDWordValue("ProxyEnable", 0)
+	}
+	if snap.PrevServer != "" {
+		if err := k.SetStringValue("ProxyServer", snap.PrevServer); err != nil {
+			return err
+		}
+	} else if cur.Server == snap.OurServer {
+		// There was no user proxy before us: blank our entry out again.
+		if err := k.SetStringValue("ProxyServer", ""); err != nil {
+			return err
+		}
+	}
+	if snap.PrevBypass != "" {
+		if err := k.SetStringValue("ProxyOverride", snap.PrevBypass); err != nil {
+			return err
+		}
+	} else if cur.Bypass != "" {
+		if err := k.SetStringValue("ProxyOverride", ""); err != nil {
+			return err
+		}
+	}
+	if err := k.SetDWordValue("ProxyEnable", boolDword(snap.PrevEnabled)); err != nil {
 		return err
 	}
+	clearSnapshot()
 	return notifyWinINet()
+}
+
+func boolDword(b bool) uint32 {
+	if b {
+		return 1
+	}
+	return 0
+}
+
+// recoverSystemProxy runs once at boot: a surviving lease means the last
+// session enabled our proxy and died before disabling it (crash, force
+// kill). Put the user's original settings back; a foreign proxy that took
+// over in the meantime is respected and the lease simply dropped.
+func recoverSystemProxy() error {
+	snap := loadSnapshot()
+	if snap == nil {
+		return nil
+	}
+	cur, err := getSystemProxy()
+	if err != nil {
+		return err
+	}
+	if !restoreDecision(cur, snap) {
+		clearSnapshot()
+		return nil
+	}
+	if err := setSystemProxy(false, snap.OurServer, ""); err != nil {
+		return err
+	}
+	// The PAC URL must not outlive a crashed session either.
+	if snap.PrevPAC == "" {
+		if url, err := getPACAutoconfig(); err == nil && url != "" {
+			_ = setPACAutoconfig("")
+		}
+	}
+	return nil
 }
 
 func getSystemProxy() (SysProxyState, error) {

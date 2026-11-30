@@ -14,6 +14,7 @@ import (
 	"regexp"
 	"strings"
 
+	"github.com/neurorift/neurorift/internal/fsutil"
 	"gopkg.in/yaml.v3"
 )
 
@@ -170,14 +171,10 @@ func (m *Manager) UpdateRaw(ctx context.Context, id, content string) (RawEditRes
 		return RawEditResult{OK: false, Issues: issues}, nil
 	}
 
-	// Atomic write: temp file in the same directory, then rename over.
+	// Atomic + sharing-violation tolerant write (the running core re-reads
+	// the active profile's file on hot reloads).
 	dst := m.paths.ClashPath(id)
-	tmp := dst + ".tmp"
-	if err := os.WriteFile(tmp, []byte(content), 0o644); err != nil {
-		return RawEditResult{}, fmt.Errorf("write profile: %w", err)
-	}
-	if err := os.Rename(tmp, dst); err != nil {
-		_ = os.Remove(tmp)
+	if err := fsutil.WriteFileAtomic(dst, []byte(content), 0o644); err != nil {
 		return RawEditResult{}, fmt.Errorf("replace profile: %w", err)
 	}
 

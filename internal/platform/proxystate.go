@@ -1,0 +1,109 @@
+package platform
+
+// proxystate.go — the persisted "system proxy lease" (user report 2026-11:
+// "it messed up my entire pc internet").
+//
+// Before overwriting the WinINET proxy settings we snapshot whatever the
+// user had (ProxyServer/ProxyOverride/AutoConfigURL, enabled flag) into
+// proxy-snapshot.json inside the app data dir. Disabling the proxy restores
+// that snapshot instead of leaving our dead 127.0.0.1:<port> strings in the
+// registry. If the app dies before the disable (crash, Task-Manager kill),
+// the snapshot survives — the next boot's RecoverSystemProxy() puts the
+// user's original settings back.
+//
+// The file itself is tiny cross-platform JSON so the logic is testable on
+// every platform; only the registry access stays behind the Windows build
+// tag.
+
+import (
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"time"
+)
+
+// ProxySnapshot records the pre-NeuroRift system proxy state plus what we
+// overwrote it with, so a later restore can tell "ours" from "foreign".
+type ProxySnapshot struct {
+	TakenAt time.Time `json:"takenAt"`
+
+	// OurServer is the 127.0.0.1:<mixed-port> entry we wrote.
+	OurServer string `json:"ourServer"`
+	// OurPACURL is the PAC AutoConfigURL we wrote ("" when we never set PAC).
+	OurPACURL string `json:"ourPacUrl"`
+
+	// Prev* is the state found before we enabled anything.
+	PrevEnabled bool   `json:"prevEnabled"`
+	PrevServer  string `json:"prevServer"`
+	PrevBypass  string `json:"prevBypass"`
+	PrevPAC     string `json:"prevPac"`
+}
+
+// snapshotPath is set by SetSnapshotDir; "" disables the lease bookkeeping
+// (callers that never configured a data dir keep the legacy behavior).
+var snapshotPath string
+
+// SetSnapshotDir points the proxy lease at dir (the app data root). Call
+// once at boot, before any proxy operation.
+func SetSnapshotDir(dir string) {
+	if dir == "" {
+		snapshotPath = ""
+		return
+	}
+	snapshotPath = filepath.Join(dir, "proxy-snapshot.json")
+}
+
+// saveSnapshot persists the lease. Best effort: a failure only loses crash
+// recovery, never correctness of the live proxy write.
+func saveSnapshot(s ProxySnapshot) {
+	if snapshotPath == "" {
+		return
+	}
+	data, err := json.MarshalIndent(&s, "", "  ")
+	if err != nil {
+		return
+	}
+	tmp := snapshotPath + ".tmp"
+	if err := os.WriteFile(tmp, data, 0o644); err != nil {
+		return
+	}
+	_ = os.Rename(tmp, snapshotPath)
+}
+
+// loadSnapshot returns the pending lease, or nil when none exists.
+func loadSnapshot() *ProxySnapshot {
+	if snapshotPath == "" {
+		return nil
+	}
+	data, err := os.ReadFile(snapshotPath)
+	if err != nil {
+		return nil
+	}
+	var s ProxySnapshot
+	if json.Unmarshal(data, &s) != nil {
+		return nil
+	}
+	return &s
+}
+
+// clearSnapshot removes the lease file (we restored, or it is obsolete).
+func clearSnapshot() {
+	if snapshotPath != "" {
+		_ = os.Remove(snapshotPath)
+	}
+}
+
+// restoreDecision reports whether the current registry state is still ours
+// to clean up (or neutral), i.e. a foreign proxy has NOT taken over in the
+// meantime. Pure function — unit-tested on every platform.
+func restoreDecision(cur SysProxyState, snap *ProxySnapshot) bool {
+	if snap == nil {
+		return false
+	}
+	if cur.Enabled && cur.Server != "" && cur.Server != snap.OurServer {
+		// Another app installed its own live proxy after we crashed:
+		// leave it alone.
+		return false
+	}
+	return true
+}

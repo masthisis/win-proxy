@@ -443,7 +443,11 @@ func Default() Settings {
                                 "https://dns.google/dns-query",
                         },
                         Mode: "fake-ip",
-                        IPv6: true,
+                        // IPv6 off by default (user report 2026-11): AAAA
+                        // resolution on broken-v6 home links stalls
+                        // connections — v2rayNG ships the same default
+                        // ("UseIPv4"). Users with working IPv6 opt in.
+                        IPv6: false,
                 },
                 Nodes: Nodes{
                         SmuxProtocol: "smux",

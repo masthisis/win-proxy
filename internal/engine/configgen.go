@@ -947,9 +947,41 @@ func applyDNS(root *yamlx.OMap, s settings.Settings) {
 			"*.lan", "*.local", "*.localdomain",
 			"time.*.com", "ntp.*.com", "+.market.xiaomi.com",
 		}).
-		Set("default-nameserver", []string{"1.1.1.1", "8.8.8.8"}).
-		Set("nameserver", s.DNS.Nameservers)
+		Set("default-nameserver", defaultNameservers()).
+		Set("proxy-server-nameserver", proxyServerNameservers()).
+		Set("nameserver", dnsNameservers(s))
 	root.Set("dns", dns)
+}
+
+// defaultNameservers bootstraps the DoH hostnames inside the nameserver
+// list (mihomo requires plain IPs here). Quad9 joins the legacy pair: on
+// censored networks 1.1.1.1 and 8.8.8.8 are both commonly black-holed —
+// the more bootstrap resolvers survive, the likelier the DoH names resolve
+// at boot (user report 2026-11: "configs healthy on mobile in the exact
+// same network" did not connect here).
+func defaultNameservers() []string {
+	return []string{"9.9.9.9", "1.1.1.1", "8.8.8.8"}
+}
+
+// proxyServerNameservers resolves proxy-server hostnames via the OS
+// resolver first — exactly what mobile clients on the same network do. This
+// is the fix for domain-based nodes failing to connect while the same
+// subscription works on a phone: plain-UDP 1.1.1.1/8.8.8.8 bootstrap is
+// typically blocked or poisoned on censored ISP links (mihomo wiki:
+// proxy-server-nameserver is used solely for resolving proxy node domains).
+func proxyServerNameservers() []string {
+	return []string{"system", "1.1.1.1", "8.8.8.8"}
+}
+
+// dnsNameservers prepends the OS resolver to the user list: the ISP DNS is
+// the one guaranteed to answer on the current network, and with fake-ip
+// only DIRECT-routed domains ever resolve locally — proxied domains are
+// resolved remotely through the tunnel.
+func dnsNameservers(s settings.Settings) []string {
+	out := make([]string, 0, len(s.DNS.Nameservers)+1)
+	out = append(out, "system")
+	out = append(out, s.DNS.Nameservers...)
+	return out
 }
 
 // snifferNode renders mihomo's sniffer block (issue #96). Schema verified
@@ -1082,8 +1114,9 @@ func dnsNode(s settings.Settings) *yaml.Node {
 		Set("ipv6", s.DNS.IPv6).
 		Set("enhanced-mode", s.DNS.Mode).
 		Set("fake-ip-range", "198.18.0.1/16").
-		Set("default-nameserver", []string{"1.1.1.1", "8.8.8.8"}).
-		Set("nameserver", s.DNS.Nameservers)
+		Set("default-nameserver", defaultNameservers()).
+		Set("proxy-server-nameserver", proxyServerNameservers()).
+		Set("nameserver", dnsNameservers(s))
 	return yamlNodeFrom(d)
 }
 

@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"net"
 	"os"
 	"path/filepath"
 	"sync"
@@ -12,6 +13,7 @@ import (
 	"github.com/neurorift/neurorift/internal/bus"
 	"github.com/neurorift/neurorift/internal/nr"
 	"github.com/neurorift/neurorift/internal/nrservice"
+	"github.com/neurorift/neurorift/internal/platform"
 	"github.com/neurorift/neurorift/internal/profile"
 	"github.com/neurorift/neurorift/internal/settings"
 )
@@ -119,6 +121,17 @@ func NewManager(s *settings.Manager, p *profile.Manager, b *bus.Bus, coreDir str
 	m.Gen = &ConfigGen{Settings: s, Profiles: p}
 	m.state = nr.CoreStopped
 	p.SetApply(m.ApplyFromProfiles)
+
+	// User report 2026-11 ("it sometimes work and sometimes dosent"): when the
+	// crash-loop guard gives up, the state stayed "running" while the process
+	// was dead — the UI kept showing a healthy engine over a corpse. Mark the
+	// engine failed the moment the guard trips (local runner and service host
+	// both emit this event).
+	b.Subscribe(context.Background(), nr.EventCoreCrashLoop, func(_ string, payload any) {
+		if detail, ok := payload.(string); ok {
+			m.setState(nr.CoreFailed, "core crash-loop: "+detail)
+		}
+	})
 	return m
 }
 
@@ -212,6 +225,14 @@ func (m *Manager) Start(ctx context.Context) error {
 
 	s := m.Settings.Get()
 	cfgPath := configPathFor(m.Core.CoreDir)
+	// Sweep orphaned cores from a previous session (crash, hard kill): they
+	// still hold the mixed/controller ports and would make the new core
+	// crash-loop on bind failure. Only OUR binaries (app data root, core dir,
+	// install dir) are ever touched.
+	if n := platform.KillStaleCores(m.Core.CoreDir, exeDir(), filepath.Dir(m.Core.CoreDir)); n > 0 {
+		m.Log.Info("killed orphaned core processes from a previous session", "count", n)
+		time.Sleep(300 * time.Millisecond) // let the OS release the ports
+	}
 	// SAFE_PATHS whitelists our provider/clash directories which live
 	// outside the core home dir (mihomo otherwise rejects provider paths).
 	safePaths := "SAFE_PATHS=" + filepath.Dir(m.Core.CoreDir)
@@ -232,7 +253,7 @@ func (m *Manager) Start(ctx context.Context) error {
 	m.mu.Unlock()
 
 	m.setState(nr.CoreStarting, "waiting for core")
-	if err := m.waitHealthy(ctx); err != nil {
+	if err := m.waitHealthy(ctx, s.Ports.Mixed); err != nil {
 		_ = m.Stop()
 		m.setState(nr.CoreFailed, err.Error())
 		return err
@@ -310,15 +331,18 @@ func (m *Manager) RefreshGeoData(ctx context.Context) error {
 	return m.Start(ctx)
 }
 
-// waitHealthy polls GET /version until it responds.
-func (m *Manager) waitHealthy(ctx context.Context) error {
+// waitHealthy polls GET /version until it responds, then confirms the
+// mixed port is actually accepting connections. A controller that answers
+// while the proxy port is dead leaves every browser request timing out —
+// the engine must not be declared healthy until both listen.
+func (m *Manager) waitHealthy(ctx context.Context, mixedPort int) error {
 	deadline := time.Now().Add(15 * time.Second)
 	for {
 		if !m.host.Running() {
 			return fmt.Errorf("core exited during startup")
 		}
 		if _, err := m.api.Version(ctx); err == nil {
-			return nil
+			return m.waitMixedPort(ctx, mixedPort)
 		}
 		if time.Now().After(deadline) {
 			return fmt.Errorf("core API unreachable after 15s")
@@ -329,6 +353,43 @@ func (m *Manager) waitHealthy(ctx context.Context) error {
 		case <-time.After(300 * time.Millisecond):
 		}
 	}
+}
+
+// waitMixedPort gates readiness on the proxy port accepting TCP — the one
+// the system proxy points browsers at.
+func (m *Manager) waitMixedPort(ctx context.Context, mixedPort int) error {
+	if mixedPort <= 0 {
+		return nil
+	}
+	addr := fmt.Sprintf("127.0.0.1:%d", mixedPort)
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		conn, err := net.DialTimeout("tcp", addr, 500*time.Millisecond)
+		if err == nil {
+			_ = conn.Close()
+			return nil
+		}
+		if !m.host.Running() {
+			return fmt.Errorf("core exited during startup")
+		}
+		if time.Now().After(deadline) {
+			return fmt.Errorf("mixed port %d not listening after 5s", mixedPort)
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(250 * time.Millisecond):
+		}
+	}
+}
+
+// exeDir returns the directory of the running executable (best effort).
+func exeDir() string {
+	ex, err := os.Executable()
+	if err != nil {
+		return ""
+	}
+	return filepath.Dir(ex)
 }
 
 // --- config application ----------------------------------------------------
