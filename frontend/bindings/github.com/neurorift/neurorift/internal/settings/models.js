@@ -691,6 +691,48 @@ export class Reporting {
     }
 }
 
+/**
+ * Routing is the country-bypass preset group (#131, Throne parity).
+ */
+export class Routing {
+    /**
+     * Creates a new Routing instance.
+     * @param {Partial<Routing>} [$$source = {}] - The source object to create the Routing.
+     */
+    constructor($$source = {}) {
+        if (!("bypass" in $$source)) {
+            /**
+             * Bypass lists countries whose domestic traffic stays DIRECT:
+             * values "cn" | "ir" | "ru" (case-insensitive, order preserved —
+             * rendered in list order). Each selected country injects
+             * GEOSITE,<category>,DIRECT + GEOIP,<CC>,DIRECT rules immediately
+             * before the terminal MATCH rule, never before user rules — an
+             * explicit user routing override always wins over the blanket
+             * bypass (least surprise).
+             * @member
+             * @type {string[]}
+             */
+            this["bypass"] = [];
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new Routing instance from a string or object.
+     * @param {any} [$$source = {}]
+     * @returns {Routing}
+     */
+    static createFrom($$source = {}) {
+        const $$createField0_0 = $$createType0;
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        if ("bypass" in $$parsedSource) {
+            $$parsedSource["bypass"] = $$createField0_0($$parsedSource["bypass"]);
+        }
+        return new Routing(/** @type {Partial<Routing>} */($$parsedSource));
+    }
+}
+
 export class RoutingOverride {
     /**
      * Creates a new RoutingOverride instance.
@@ -996,15 +1038,26 @@ export class Settings {
              */
             this["ruleScripts"] = [];
         }
-        if (!("bypassCN" in $$source)) {
+        if (!("routing" in $$source)) {
             /**
-             * BypassCN routes mainland-China traffic DIRECT (v2rayNG "bypass
-             * mainland" parity, issue #96): GEOSITE,cn + GEOIP,CN. Placed after
-             * the LAN block and BEFORE the user overrides (#50 wins on conflict).
+             * Routing holds the country-bypass presets (#131): one click keeps
+             * China / Iran / Russia domestic traffic DIRECT (Throne parity).
+             * Injected immediately before the terminal MATCH rule — never
+             * before user rules.
              * @member
-             * @type {boolean}
+             * @type {Routing}
              */
-            this["bypassCN"] = false;
+            this["routing"] = (new Routing());
+        }
+        if (/** @type {any} */(false)) {
+            /**
+             * BypassCN is the legacy flat China bypass bool (#96). Read-only
+             * migration input for Routing.Bypass (#131); validate() always
+             * clears it once the list form is authoritative.
+             * @member
+             * @type {boolean | undefined}
+             */
+            this["bypassCN"] = undefined;
         }
         if (!("geo" in $$source)) {
             /**
@@ -1095,13 +1148,14 @@ export class Settings {
         const $$createField19_0 = $$createType14;
         const $$createField20_0 = $$createType16;
         const $$createField21_0 = $$createType18;
-        const $$createField23_0 = $$createType19;
+        const $$createField22_0 = $$createType19;
         const $$createField24_0 = $$createType20;
         const $$createField25_0 = $$createType21;
         const $$createField26_0 = $$createType22;
         const $$createField27_0 = $$createType23;
         const $$createField28_0 = $$createType24;
-        const $$createField30_0 = $$createType0;
+        const $$createField29_0 = $$createType25;
+        const $$createField31_0 = $$createType0;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("ports" in $$parsedSource) {
             $$parsedSource["ports"] = $$createField7_0($$parsedSource["ports"]);
@@ -1148,26 +1202,29 @@ export class Settings {
         if ("ruleScripts" in $$parsedSource) {
             $$parsedSource["ruleScripts"] = $$createField21_0($$parsedSource["ruleScripts"]);
         }
+        if ("routing" in $$parsedSource) {
+            $$parsedSource["routing"] = $$createField22_0($$parsedSource["routing"]);
+        }
         if ("geo" in $$parsedSource) {
-            $$parsedSource["geo"] = $$createField23_0($$parsedSource["geo"]);
+            $$parsedSource["geo"] = $$createField24_0($$parsedSource["geo"]);
         }
         if ("ui" in $$parsedSource) {
-            $$parsedSource["ui"] = $$createField24_0($$parsedSource["ui"]);
+            $$parsedSource["ui"] = $$createField25_0($$parsedSource["ui"]);
         }
         if ("proxyGuard" in $$parsedSource) {
-            $$parsedSource["proxyGuard"] = $$createField25_0($$parsedSource["proxyGuard"]);
+            $$parsedSource["proxyGuard"] = $$createField26_0($$parsedSource["proxyGuard"]);
         }
         if ("updates" in $$parsedSource) {
-            $$parsedSource["updates"] = $$createField26_0($$parsedSource["updates"]);
+            $$parsedSource["updates"] = $$createField27_0($$parsedSource["updates"]);
         }
         if ("reporting" in $$parsedSource) {
-            $$parsedSource["reporting"] = $$createField27_0($$parsedSource["reporting"]);
+            $$parsedSource["reporting"] = $$createField28_0($$parsedSource["reporting"]);
         }
         if ("window" in $$parsedSource) {
-            $$parsedSource["window"] = $$createField28_0($$parsedSource["window"]);
+            $$parsedSource["window"] = $$createField29_0($$parsedSource["window"]);
         }
         if ("bypassDomains" in $$parsedSource) {
-            $$parsedSource["bypassDomains"] = $$createField30_0($$parsedSource["bypassDomains"]);
+            $$parsedSource["bypassDomains"] = $$createField31_0($$parsedSource["bypassDomains"]);
         }
         return new Settings(/** @type {Partial<Settings>} */($$parsedSource));
     }
@@ -1580,9 +1637,10 @@ const $$createType15 = ProxyChain.createFrom;
 const $$createType16 = $Create.Array($$createType15);
 const $$createType17 = RuleScript.createFrom;
 const $$createType18 = $Create.Array($$createType17);
-const $$createType19 = Geo.createFrom;
-const $$createType20 = UI.createFrom;
-const $$createType21 = ProxyGuard.createFrom;
-const $$createType22 = Updates.createFrom;
-const $$createType23 = Reporting.createFrom;
-const $$createType24 = WindowGeometry.createFrom;
+const $$createType19 = Routing.createFrom;
+const $$createType20 = Geo.createFrom;
+const $$createType21 = UI.createFrom;
+const $$createType22 = ProxyGuard.createFrom;
+const $$createType23 = Updates.createFrom;
+const $$createType24 = Reporting.createFrom;
+const $$createType25 = WindowGeometry.createFrom;

@@ -307,8 +307,14 @@ proxyChains: [{id, node, via}] — two-hop chains (#107): config generation
                     static proxies/groups only); entries join the routing
                     groups on nodes-kind profiles; stale endpoints are
                     skipped; ≤64, one chain per landing node
-bypassCN: bool — GEOSITE,cn + GEOIP,CN direct rules after the LAN block,
-          before the user overrides (#96)
+routing: {bypass: ["cn"|"ir"|"ru", ...]} — country-bypass presets (#131,
+          order preserved, deduped, allowlist): each country injects
+          GEOSITE,<category>,DIRECT + GEOIP,<CC>,DIRECT,no-resolve rules
+          immediately before the terminal MATCH — never before user rules
+          (an explicit routing override always wins over the blanket
+          bypass). cn → geosite "cn"; ir → "category-ir"; ru →
+          "category-ru" (verified against v2fly domain-list-community).
+          Legacy flat bypassCN (#96) migrates to ["cn"] on load.
 geo: {mirror: ""|"jsdelivr"|"fastly"|"ghproxy"|"direct"} — geox-url
           mirror preset + manual refresh action (#106)
 ui: {theme: "dark"|"light"|"system" (default dark), layout: "compact"|"desktop"

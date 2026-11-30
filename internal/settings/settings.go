@@ -98,6 +98,18 @@ type RoutingOverride struct {
 	Target string `json:"target"`
 }
 
+// Routing is the country-bypass preset group (#131, Throne parity).
+type Routing struct {
+	// Bypass lists countries whose domestic traffic stays DIRECT:
+	// values "cn" | "ir" | "ru" (case-insensitive, order preserved —
+	// rendered in list order). Each selected country injects
+	// GEOSITE,<category>,DIRECT + GEOIP,<CC>,DIRECT rules immediately
+	// before the terminal MATCH rule, never before user rules — an
+	// explicit user routing override always wins over the blanket
+	// bypass (least surprise).
+	Bypass []string `json:"bypass"`
+}
+
 // ProxyChain is one user-defined two-hop chain (issue #107, v2rayN
 // 前置/落地代理 parity): the landing node `Node` is dialed THROUGH the
 // front node `Via` (mihomo `dialer-proxy`). At config generation the
@@ -381,10 +393,15 @@ type Settings struct {
 	// RuleScripts are user JavaScript snippets compiled to rule lines
 	// (#17): rendered below the routing overrides, above the catch-all.
 	RuleScripts []RuleScript `json:"ruleScripts"`
-	// BypassCN routes mainland-China traffic DIRECT (v2rayNG "bypass
-	// mainland" parity, issue #96): GEOSITE,cn + GEOIP,CN. Placed after
-	// the LAN block and BEFORE the user overrides (#50 wins on conflict).
-	BypassCN bool `json:"bypassCN"`
+	// Routing holds the country-bypass presets (#131): one click keeps
+	// China / Iran / Russia domestic traffic DIRECT (Throne parity).
+	// Injected immediately before the terminal MATCH rule — never
+	// before user rules.
+	Routing Routing `json:"routing"`
+	// BypassCN is the legacy flat China bypass bool (#96). Read-only
+	// migration input for Routing.Bypass (#131); validate() always
+	// clears it once the list form is authoritative.
+	BypassCN bool `json:"bypassCN,omitempty"`
 	// Geo selects the geodata mirror preset and drives the manual
 	// "update geo now" action (issue #106).
 	Geo Geo `json:"geo"`
@@ -467,6 +484,7 @@ func Default() Settings {
 		Log:              Log{AppLevel: "info", CoreLevel: "info"},
 		PAC:              PAC{Port: 7899, Script: ""},
 		RoutingOverrides: []RoutingOverride{},
+		Routing:          Routing{Bypass: []string{}},
 		RuleScripts:      []RuleScript{},
 		UI:               UI{Theme: "dark", Layout: "compact"},
 		ProxyGuard:       ProxyGuard{Enable: false, IntervalSec: 10, KillSwitch: false},
@@ -600,6 +618,11 @@ func (s *Settings) validate() {
 		s.Subscription.DefaultIntervalH = d.Subscription.DefaultIntervalH
 	}
 	s.RoutingOverrides = sanitizeRoutingOverrides(s.RoutingOverrides)
+	s.Routing.Bypass = sanitizeBypass(s.Routing.Bypass)
+	// #131: the legacy flat bypassCN (#96) is consumed by the manager
+	// migration before validate() ever runs with it; clear it so the
+	// saved document stops carrying the dead flag.
+	s.BypassCN = false
 	s.UI = sanitizeUI(s.UI)
 	s.ProxyChains = sanitizeProxyChains(s.ProxyChains)
 	s.RuleScripts = sanitizeRuleScripts(s.RuleScripts)
@@ -642,6 +665,26 @@ func sanitizeRoutingOverrides(in []RoutingOverride) []RoutingOverride {
 	}
 	if out == nil {
 		out = []RoutingOverride{}
+	}
+	return out
+}
+
+// sanitizeBypass normalizes the routing.bypass list (#131): trim +
+// lowercase, allowlist cn/ir/ru, order preserved, duplicates dropped.
+// Anything else on the wire (a stale UI, an edited file) is dropped — a
+// wrong category name would abort the whole mihomo config load.
+func sanitizeBypass(in []string) []string {
+	out := make([]string, 0, 3)
+	seen := map[string]bool{}
+	for _, c := range in {
+		c = strings.ToLower(strings.TrimSpace(c))
+		switch c {
+		case "cn", "ir", "ru":
+			if !seen[c] {
+				seen[c] = true
+				out = append(out, c)
+			}
+		}
 	}
 	return out
 }
@@ -780,7 +823,7 @@ func NeedsConfigReload(a, b Settings) bool {
 		a.Log.CoreLevel != b.Log.CoreLevel ||
 		a.Test.URL != b.Test.URL ||
 		a.Test.TimeoutMS != b.Test.TimeoutMS ||
-		a.BypassCN != b.BypassCN ||
+		!slicesEqual(a.Routing.Bypass, b.Routing.Bypass) ||
 		a.Nodes != b.Nodes ||
 		a.Sniffer != b.Sniffer ||
 		!kcpEqual(a.KCP, b.KCP) ||

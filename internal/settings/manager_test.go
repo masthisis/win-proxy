@@ -1,10 +1,14 @@
 package settings
 
 import (
+	"encoding/json"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/neurorift/neurorift/internal/bus"
 )
 
 // TestNewManager_MigratesLegacySettings verifies that a settings.json
@@ -106,4 +110,61 @@ func TestSanitizeRoutingOverrides_IPTypes(t *testing.T) {
 			}
 		}
 	}
+}
+
+// TestNewManager_MigratesLegacyBypassCN (issue #131): a settings.json
+// written before the routing.bypass list — flat "bypassCN": true (#96) —
+// migrates to routing.bypass ["cn"], and the dead flat flag is cleared so
+// the migration never re-fires (an all-off list is final).
+func TestNewManager_MigratesLegacyBypassCN(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "settings.json")
+	legacy := `{"language":"en","mode":"rule","bypassCN":true}`
+	if err := os.WriteFile(path, []byte(legacy), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	b := bus.New(slog.Default())
+	m := NewManager(path, b, nil)
+	got := m.Get()
+	if len(got.Routing.Bypass) != 1 || got.Routing.Bypass[0] != "cn" {
+		t.Fatalf("legacy bypassCN must migrate to routing.bypass [cn], got %v", got.Routing.Bypass)
+	}
+	if got.BypassCN {
+		t.Fatalf("the legacy flat flag must be cleared after migration")
+	}
+	// Saving and reloading keeps the migrated state (idempotent).
+	if _, err := m.Replace(got); err != nil {
+		t.Fatal(err)
+	}
+	m2 := NewManager(path, nil, nil)
+	if len(m2.Get().Routing.Bypass) != 1 || m2.Get().Routing.Bypass[0] != "cn" {
+		t.Fatalf("migrated bypass must survive save+reload, got %v", m2.Get().Routing.Bypass)
+	}
+}
+
+// TestNewManager_AllOffBypassStaysOff (issue #131): an explicitly emptied
+// bypass list must NOT be resurrected by the legacy flag (cleared on the
+// first validate pass).
+func TestNewManager_AllOffBypassStaysOff(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "settings.json")
+	st := Default()
+	st.Routing.Bypass = []string{}
+	st.BypassCN = false // simulate an already-migrated, all-off document
+	if err := os.WriteFile(path, []byte(toJSON(st)), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	m := NewManager(path, nil, nil)
+	if len(m.Get().Routing.Bypass) != 0 {
+		t.Fatalf("all-off bypass must stay off, got %v", m.Get().Routing.Bypass)
+	}
+}
+
+func toJSON(v any) string {
+	b, err := json.Marshal(v)
+	if err != nil {
+		panic(err)
+	}
+	return string(b)
 }

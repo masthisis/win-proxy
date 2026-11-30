@@ -311,12 +311,13 @@ func (g *ConfigGen) generateNodes(s settings.Settings, active profile.Summary, h
 	}
 	root.Set("proxy-groups", groups)
 
-	// Rules: LAN direct block, then optional CN bypass (#96), then the
-	// user's routing overrides (#50), then the catch-all.
+	// Rules: LAN direct block, then the user's routing overrides (#50)
+	// and rule scripts (#17), then the country bypass (#131) right above
+	// the catch-all — user rules always win over the blanket bypass.
 	rules := lanRules()
-	rules = append(rules, bypassRules(s)...)
 	rules = append(rules, g.overrideRuleNodes(s, g.providerTargets())...)
 	rules = append(rules, scriptRuleNodes(s, g.providerTargets())...)
+	rules = append(rules, bypassRules(s)...)
 	rules = append(rules, "MATCH,"+nr.GroupNodeSelect)
 	root.Set("rules", rules)
 
@@ -449,9 +450,9 @@ func (g *ConfigGen) generateClash(s settings.Settings, active profile.Summary) (
 	}
 
 	// Issue #50: the user's routing overrides are spliced in right after
-	// the leading LAN block (and the optional CN bypass, #96) so local
-	// traffic keeps going direct while everything else respects the
-	// overrides before any profile rule.
+	// the leading LAN block so local traffic keeps going direct while
+	// everything else respects the overrides before any profile rule;
+	// the country bypass (#131) is spliced before the terminal MATCH.
 	g.spliceOverrideRules(s, rootMap)
 
 	out, err := yaml.Marshal(&doc)
@@ -877,46 +878,91 @@ func (g *ConfigGen) clashDocTargets(rootMap *yaml.Node) map[string]bool {
 	return targets
 }
 
-// bypassRules returns the China-direct block (#96). GEOSITE needs the
-// geosite database (geo-auto-update + mirrored geox-url are always emitted);
-// GEOIP needs the country mmdb. `no-resolve` keeps IP rules from triggering
-// DNS resolution for domain-based connections.
+// bypassCountries maps a settings.Routing.Bypass country code (#131) to
+// its DIRECT rules. GEOSITE category names verified against v2fly
+// domain-list-community: plain "ir"/"ru" categories do NOT exist — a wrong
+// name aborts the whole mihomo config load, hence category-ir/-ru. GEOSITE
+// needs the geosite database (geo-auto-update + mirrored geox-url are
+// always emitted); GEOIP needs the country mmdb. `no-resolve` keeps IP
+// rules from triggering DNS resolution for domain-based connections.
+var bypassCountries = map[string][]string{
+	"cn": {"GEOSITE,cn,DIRECT", "GEOIP,CN,DIRECT,no-resolve"},
+	"ir": {"GEOSITE,category-ir,DIRECT", "GEOIP,IR,DIRECT,no-resolve"},
+	"ru": {"GEOSITE,category-ru,DIRECT", "GEOIP,RU,DIRECT,no-resolve"},
+}
+
+// bypassRules renders the enabled country-bypass blocks (#131, supersedes
+// the flat CN-only #96), list order preserved. Injection point per the
+// issue contract: immediately before the terminal MATCH rule — never
+// before user rules, so an explicit routing override always wins over the
+// blanket bypass.
 func bypassRules(s settings.Settings) []any {
-	if !s.BypassCN {
-		return nil
+	out := make([]any, 0, 2*len(s.Routing.Bypass))
+	for _, c := range s.Routing.Bypass {
+		for _, r := range bypassCountries[c] {
+			out = append(out, r)
+		}
 	}
-	return []any{
-		"GEOSITE,cn,DIRECT",
-		"GEOIP,CN,DIRECT,no-resolve",
-	}
+	return out
 }
 
 // spliceOverrideRules inserts the override rules into a clash document's
-// rules sequence, right after the leading LAN-direct block (#50). The CN
-// bypass (#96) goes right after the LAN block, BEFORE the user's overrides
-// (an explicit user override must win over the blanket bypass).
+// rules sequence, right after the leading LAN-direct block (#50). The
+// country bypass block (#131) is spliced separately, immediately before
+// the terminal MATCH rule (see spliceBypassRules).
 func (g *ConfigGen) spliceOverrideRules(s settings.Settings, rootMap *yaml.Node) {
-	lines := bypassRules(s)
+	var lines []any
 	for _, l := range overrideRuleStrings(s, g.clashDocTargets(rootMap)) {
 		lines = append(lines, l)
 	}
 	for _, l := range scriptRuleStrings(s, g.clashDocTargets(rootMap)) {
 		lines = append(lines, l)
 	}
-	if len(lines) == 0 {
+	if len(lines) > 0 {
+		rules := mapListValue(rootMap, "rules")
+		insert := len(rules)
+		for i, r := range rules {
+			if !isLanDirectRule(r.Value) {
+				insert = i
+				break
+			}
+		}
+		merged := make([]*yaml.Node, 0, len(lines)+len(rules))
+		merged = append(merged, rules[:insert]...)
+		for _, l := range lines {
+			merged = append(merged, scalarNode(fmt.Sprint(l)))
+		}
+		merged = append(merged, rules[insert:]...)
+		setMapKey(rootMap, "rules", &yaml.Node{
+			Kind:    yaml.SequenceNode,
+			Tag:     "!!seq",
+			Content: merged,
+		})
+	}
+	g.spliceBypassRules(s, rootMap)
+}
+
+// spliceBypassRules inserts the country-bypass block (#131) immediately
+// before the document's TERMINAL MATCH rule — user rules keep winning
+// over the blanket bypass (least surprise, per the issue contract). A
+// document without a MATCH gets the block appended at the end (its last
+// rule was already the effective catch-all).
+func (g *ConfigGen) spliceBypassRules(s settings.Settings, rootMap *yaml.Node) {
+	block := bypassRules(s)
+	if len(block) == 0 {
 		return
 	}
 	rules := mapListValue(rootMap, "rules")
 	insert := len(rules)
 	for i, r := range rules {
-		if !isLanDirectRule(r.Value) {
+		if strings.HasPrefix(r.Value, "MATCH,") {
 			insert = i
 			break
 		}
 	}
-	merged := make([]*yaml.Node, 0, len(lines)+len(rules))
+	merged := make([]*yaml.Node, 0, len(block)+len(rules))
 	merged = append(merged, rules[:insert]...)
-	for _, l := range lines {
+	for _, l := range block {
 		merged = append(merged, scalarNode(fmt.Sprint(l)))
 	}
 	merged = append(merged, rules[insert:]...)
