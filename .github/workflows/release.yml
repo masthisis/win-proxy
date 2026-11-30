@@ -179,6 +179,15 @@ jobs:
           Compress-Archive -Path release/NeuroRift -DestinationPath $zip -CompressionLevel Optimal
           Get-Item $zip | Select-Object Name, Length
 
+      - name: Stage installer at workspace root
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          # The NSIS step writes into build/bin; the upload globs (and the
+          # publish job) expect the artifacts at the workspace root.
+          Copy-Item "build/bin/NeuroRift-$env:VERSION-windows-x64-setup.exe" .
+          Get-Item "NeuroRift-$env:VERSION-windows-x64-setup.exe" | Select-Object Name, Length
+
       - name: Upload artifacts for publish job
         uses: actions/upload-artifact@v7
         with:
