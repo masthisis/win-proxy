@@ -404,80 +404,80 @@ type Settings struct {
 
 // Default returns the factory settings.
 func Default() Settings {
-        return Settings{
-                Language:           "en",
-                StartMinimized:     false,
-                AutoConnect:        true,
-                SystemProxyOnStart: false,
-                AllowLan:           false,
-                Mode:               "rule",
-                ProxyMode:          "", // legacy installs derive startup from systemProxyOnStart
-                Ports:              Ports{Mixed: 7897, Controller: 9097, SpeedTest: 19097},
-                Test: Test{
-                        URL:             "https://www.gstatic.com/generate_204",
-                        TimeoutMS:       5000,
-                        SpeedURL:        "https://speed.cloudflare.com/__down?bytes=50000000",
-                        SpeedUploadURL:  "https://speed.cloudflare.com/__up",
-                        SpeedStreams:    4,
-                        SpeedMaxSeconds: 15,
-                        SpeedMaxMB:      50,
-                        UploadTest:      true,
-                },
-                Failover: Failover{
-                        Enable:      true,
-                        IntervalSec: 60,
-                        TimeoutMS:   5000,
-                        Strikes:     3,
-                        CooldownSec: 120,
-                },
-                Core: Core{
-                        Channel:         "stable",
-                        AutoUpdate:      true,
-                        UpdateIntervalH: 24,
-                        GhProxyPrefix:   "",
-                },
-                DNS: DNS{
-                        Override: true,
-                        Nameservers: []string{
-                                "https://dns.cloudflare.com/dns-query",
-                                "https://dns.google/dns-query",
-                        },
-                        Mode: "fake-ip",
-                        // IPv6 off by default (user report 2026-11): AAAA
-                        // resolution on broken-v6 home links stalls
-                        // connections — v2rayNG ships the same default
-                        // ("UseIPv4"). Users with working IPv6 opt in.
-                        IPv6: false,
-                },
-                Nodes: Nodes{
-                        SmuxProtocol: "smux",
-                },
-                KCP: KCP{
-                        MTU:              1350,
-                        TTI:              50,
-                        UplinkCapacity:   5,
-                        DownlinkCapacity: 20,
-                        Congestion:       false,
-                        WriteBufferMB:    2,
-                        ReadBufferMB:     2,
-                },
-                Sniffer:          Sniffer{Enable: false, TLS: true, HTTP: true, QUIC: false, OverrideDest: false},
-                Tun:              Tun{Enable: false, Stack: "mixed"},
-                Subscription:     Subscription{DefaultIntervalH: 24, UpdateViaProxy: false},
-                Log:              Log{AppLevel: "info", CoreLevel: "info"},
-                PAC:              PAC{Port: 7899, Script: ""},
-                RoutingOverrides: []RoutingOverride{},
-                RuleScripts:      []RuleScript{},
-                UI:               UI{Theme: "dark", Layout: "compact"},
-                ProxyGuard:       ProxyGuard{Enable: false, IntervalSec: 10, KillSwitch: false},
-                Updates:          Updates{AutoCheck: true, IncludePrerelease: false},
-                Reporting:        Reporting{Enable: true, GithubToken: ""},
-                ControllerSecret: "",
-                BypassDomains: []string{
-                        "localhost", "127.*", "10.*", "172.16.*", "172.17.*", "172.18.*",
-                        "172.19.*", "172.2*.*", "172.30.*", "172.31.*", "192.168.*", "<local>",
-                },
-        }
+	return Settings{
+		Language:           "en",
+		StartMinimized:     false,
+		AutoConnect:        true,
+		SystemProxyOnStart: false,
+		AllowLan:           false,
+		Mode:               "rule",
+		ProxyMode:          "", // legacy installs derive startup from systemProxyOnStart
+		Ports:              Ports{Mixed: 7897, Controller: 9097, SpeedTest: 19097},
+		Test: Test{
+			URL:             "https://www.gstatic.com/generate_204",
+			TimeoutMS:       5000,
+			SpeedURL:        "https://speed.cloudflare.com/__down?bytes=50000000",
+			SpeedUploadURL:  "https://speed.cloudflare.com/__up",
+			SpeedStreams:    4,
+			SpeedMaxSeconds: 15,
+			SpeedMaxMB:      50,
+			UploadTest:      true,
+		},
+		Failover: Failover{
+			Enable:      true,
+			IntervalSec: 60,
+			TimeoutMS:   5000,
+			Strikes:     3,
+			CooldownSec: 120,
+		},
+		Core: Core{
+			Channel:         "stable",
+			AutoUpdate:      true,
+			UpdateIntervalH: 24,
+			GhProxyPrefix:   "",
+		},
+		DNS: DNS{
+			Override: true,
+			Nameservers: []string{
+				"https://dns.cloudflare.com/dns-query",
+				"https://dns.google/dns-query",
+			},
+			Mode: "fake-ip",
+			// IPv6 off by default (user report 2026-11): AAAA
+			// resolution on broken-v6 home links stalls
+			// connections — v2rayNG ships the same default
+			// ("UseIPv4"). Users with working IPv6 opt in.
+			IPv6: false,
+		},
+		Nodes: Nodes{
+			SmuxProtocol: "smux",
+		},
+		KCP: KCP{
+			MTU:              1350,
+			TTI:              50,
+			UplinkCapacity:   5,
+			DownlinkCapacity: 20,
+			Congestion:       false,
+			WriteBufferMB:    2,
+			ReadBufferMB:     2,
+		},
+		Sniffer:          Sniffer{Enable: false, TLS: true, HTTP: true, QUIC: false, OverrideDest: false},
+		Tun:              Tun{Enable: false, Stack: "mixed"},
+		Subscription:     Subscription{DefaultIntervalH: 24, UpdateViaProxy: false},
+		Log:              Log{AppLevel: "info", CoreLevel: "info"},
+		PAC:              PAC{Port: 7899, Script: ""},
+		RoutingOverrides: []RoutingOverride{},
+		RuleScripts:      []RuleScript{},
+		UI:               UI{Theme: "dark", Layout: "compact"},
+		ProxyGuard:       ProxyGuard{Enable: false, IntervalSec: 10, KillSwitch: false},
+		Updates:          Updates{AutoCheck: true, IncludePrerelease: false},
+		Reporting:        Reporting{Enable: true, GithubToken: ""},
+		ControllerSecret: "",
+		BypassDomains: []string{
+			"localhost", "127.*", "10.*", "172.16.*", "172.17.*", "172.18.*",
+			"172.19.*", "172.2*.*", "172.30.*", "172.31.*", "192.168.*", "<local>",
+		},
+	}
 }
 
 // validate clamps every bounded field to a sane range. It never fails;
