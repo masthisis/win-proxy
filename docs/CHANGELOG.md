@@ -1,5 +1,56 @@
 # Changelog
 
+## v2.0.0 — the cross-platform era: Linux + macOS parity (#19)
+
+NeuroRift 2.0 leaves Windows-only behind. This release ships first-class
+**Linux x64** and **macOS (arm64 + amd64)** builds alongside the Windows
+installer — one app, three platforms, the same mihomo core, the same
+profiles and subscriptions.
+
+### System proxy with the full lease discipline
+
+Linux gets a gsettings backend (GNOME, Ubuntu, Fedora, Cinnamon, MATE,
+Budgie, Pop — every glib-based desktop): HTTP + HTTPS proxies point at
+the mixed port, the bypass list maps to ignore-hosts, PAC mode maps to
+autoconfig-url. macOS configures every network service through
+networksetup (Wi-Fi, Ethernet, ...) with per-service snapshots. Both run
+the same lease contract as the v1.18.1 Windows hotfix: enabling snapshots
+whatever you had before us (once); disabling restores it verbatim; a
+crashed session is recovered at the next boot; a foreign proxy that took
+over meanwhile is never touched. KDE Plasma reports a clear
+"unsupported backend" instead of half-writing kioslaverc (follow-up).
+
+### No orphaned cores on Linux either
+
+Every child spawn carries PDEATHSIG(SIGKILL): whatever happens to the
+GUI — crash, kill -9 — the kernel takes the mihomo core with it, the
+Linux counterpart of the Windows job-object guarantee. Before every start
+the engine sweeps stale cores via /proc (Linux) or pgrep (macOS),
+restricted to OUR directories only — foreign mihomo installs are never
+touched.
+
+### Autostart + tray
+
+Autostart rides Wails v3's native manager — XDG desktop file on Linux,
+LaunchAgent on macOS. The tray icon and close-to-tray work through
+Wails v3 on all three platforms.
+
+### Release pipeline
+
+CI now runs the test matrix on Ubuntu AND macOS legs (with native
+per-OS platform vetting). Every tagged release builds four distributions
+— Windows installer + portable zip, Linux x64 tar.gz, macOS arm64 and
+amd64 zips — published as one release with `checksums-all-platforms.txt`.
+The mihomo core (v1.19.34) is bundled per platform. TUN mode on
+Linux/macOS needs root and remains a documented follow-up; system-proxy
+mode is the default there.
+
+### Also in this release
+
+v1.19.0's one-file backup & restore (.nrbackup) + brand identity, and
+v1.20.0's country bypass presets (China / Iran / Russia) are all part of
+the 2.0 package.
+
 ## v1.20.0 — country bypass presets: China / Iran / Russia (#131)
 
 One click keeps domestic traffic DIRECT (Throne parity) — no more

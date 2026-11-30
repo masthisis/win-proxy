@@ -232,7 +232,11 @@ return "DOMAIN,x.com,PROXY";`)
 
 func TestCompile_NonDeterministicRejected(t *testing.T) {
 	for _, src := range []string{
-		`return "DOMAIN,x" + Math.floor(Math.random()*10) + ".com,PROXY";`,
+		// Raw Math.random (not floored): two successive draws collide with
+		// p ~ 2^-53, so the double-run determinism check rejects reliably.
+		// (A floored variant collides ~1/10 of runs — flaky, found by the
+		// new macOS CI leg, v2.0.0.)
+		`return "DOMAIN,x" + Math.random() + ".com,PROXY";`,
 	} {
 		if _, err := Compile(src); err == nil {
 			t.Fatalf("expected determinism rejection for %q", src)
