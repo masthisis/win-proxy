@@ -1,5 +1,37 @@
 # Changelog
 
+## v1.19.0 — one-file backup & restore, NeuroRift brand identity (#132)
+
+Move between machines — or fully restore after a reinstall — with a single
+file. NeuroRift also grows its own visual identity.
+
+### One-file portable backup & restore (#132)
+
+**Export** assembles settings, every profile and its materialized content
+into one `*.nrbackup` JSON document and writes it atomically (temp file +
+rename — a crash mid-export can never leave a half-written file). **Restore**
+does a full replace: every current profile is removed, the backup's entries
+are re-decoded through the normal import pipeline (so a backup of share
+links still gets today's parsing), corrupt entries are skipped with a
+count, and settings are hot-applied through the normal settings flow.
+
+The native file dialogs filter for `.nrbackup` (open) and prefill the
+export filename (save). The Settings page gains a Backup section — one
+Export, one Restore button, with a confirm step (en + fa i18n). A full
+round-trip (export → wipe → restore → compare) is covered by
+`internal/profile/backup_test.go`.
+
+### NeuroRift brand identity
+
+A designed logo and icon set replace the placeholder art: app icon,
+window/tray assets and the README identity section all now ship the
+NeuroRift mark.
+
+### Dependencies
+
+go-winio v0.6.2 → v0.6.4 (#133) and vue 3.5.45 → 3.5.46 (#134), merged
+from the dependabot branches.
+
 ## v1.18.1 — stability hotfix: orphaned cores, proxy lease, mobile-parity DNS (#135)
 
 A single-pass hotfix for the five symptoms in the 2026-11 user report:
