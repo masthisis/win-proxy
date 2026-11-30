@@ -1,5 +1,49 @@
 # Changelog
 
+## v2.0.1 — XHTTP hotfix: Xray "splithttp" configs finally connect (#149)
+
+The configs that were "healthy in v2rayNG but dead here" are fixed. The
+root cause was a naming schism between two cores that implement the same
+transport: Xray-core accepts `network: splithttp` (its original name,
+kept as a permanent alias) while mihomo v1.19.34 implements the
+transport as `network: xhttp` **only** — the string `splithttp` appears
+nowhere in mihomo's entire source tree. mihomo's network switch falls
+through to `default:` (raw TCP+TLS) for unknown names, so those nodes
+loaded without any error and then could never talk to their XHTTP
+server — silent death, on every node of the subscription.
+
+NeuroRift itself had a second copy of the same bug: its own share-link
+importer emitted the `splithttp` spelling for `type=xhttp` links.
+
+### The fix — one translation, every entry point
+
+`internal/profile/transport.go` translates Xray naming into mihomo
+naming and flattens list-form `host`/`headers` into the scalars mihomo
+expects. It runs at:
+
+- share-link import (`type=xhttp` and `type=splithttp` links),
+- Clash YAML import (subscriptions pasted or fetched),
+- provider materialization — provider files written before this fix
+  heal on the next subscription update,
+- the clash-document splice in the engine — full Clash configs with
+  groups/rules are rewritten at every config generation,
+- a startup heal sweep — provider files from before this fix are
+  re-rendered once when the app opens,
+- share-link export, which now emits `type=xhttp` (Xray's current name;
+  the alias stays accepted on import).
+
+### Verified against the real core
+
+The user's two XHTTP nodes (post-quantum `mlkem768x25519plus`
+encryption — already supported by mihomo, only the transport naming was
+fatal) and the full 78-node subscription were decoded through the
+actual pipeline and fed to the real mihomo-linux-amd64 v1.19.34 binary:
+**80/80 nodes loaded via proxy-providers with zero errors** in a live
+run, confirmed through the controller API. Regression tests keep the
+user's exact config shape (credentials redacted) as a permanent
+fixture, plus unit tests for each normalization path and the startup
+heal sweep.
+
 ## v2.0.0 — the cross-platform era: Linux + macOS parity (#19)
 
 NeuroRift 2.0 leaves Windows-only behind. This release ships first-class
