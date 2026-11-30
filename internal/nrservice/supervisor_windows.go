@@ -144,7 +144,13 @@ func (s *coreSupervisor) start(corePath, configPath string, env []string, owner 
 	s.state = CoreRun
 	s.owner = owner
 
-	go s.supervise(cmd)
+	// Kill-on-close job object: if the SERVICE process itself dies hard
+	// (crash, kill), the kernel takes the core with it — no orphaned
+	// LocalSystem core holding the ports and the TUN device (user report
+	// 2026-11). The GUI's death is handled by the session grace below.
+	jobRelease, _ := platform.AttachKillOnCloseJob(cmd.Process)
+
+	go s.supervise(cmd, jobRelease)
 	return nil
 }
 
@@ -156,8 +162,14 @@ type restartArgs struct {
 }
 
 // supervise waits for the child; on an unexpected exit it restarts with
-// backoff until the crash-loop guard trips.
-func (s *coreSupervisor) supervise(cmd *exec.Cmd) {
+// backoff until the crash-loop guard trips. The job-object handle is closed
+// once the child has exited (releasing it earlier would kill it).
+func (s *coreSupervisor) supervise(cmd *exec.Cmd, jobRelease func()) {
+	defer func() {
+		if jobRelease != nil {
+			jobRelease()
+		}
+	}()
 	waitErr := cmd.Wait()
 
 	s.mu.Lock()

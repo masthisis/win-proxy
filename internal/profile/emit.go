@@ -3,8 +3,8 @@ package profile
 import (
 	"fmt"
 	"os"
-	"path/filepath"
 
+	"github.com/neurorift/neurorift/internal/fsutil"
 	"gopkg.in/yaml.v3"
 )
 
@@ -55,14 +55,10 @@ func WriteProviderFile(path string, nodes []Node) error {
 	if err != nil {
 		return err
 	}
-	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
-		return err
-	}
-	tmp := path + ".tmp"
-	if err := os.WriteFile(tmp, data, 0o644); err != nil {
-		return fmt.Errorf("write provider: %w", err)
-	}
-	return os.Rename(tmp, path)
+	// Sharing-violation tolerant: the running core re-reads provider files
+	// on hot refreshes; a plain rename over a held handle used to fail
+	// subscription updates while the engine was running.
+	return fsutil.WriteFileAtomic(path, data, 0o644)
 }
 
 // ReadProviderNodes loads node names from a provider file (for listing).

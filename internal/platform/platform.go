@@ -7,6 +7,8 @@
 // (HKCU Run key on Windows); opening folders/URLs uses the Browser manager.
 package platform
 
+import "os"
+
 // SysProxyState reports whether the OS-level HTTP proxy points at us.
 type SysProxyState struct {
 	Enabled bool   `json:"enabled"`
@@ -30,6 +32,27 @@ func SetPACAutoconfig(url string) error { return setPACAutoconfig(url) }
 
 // GetPACAutoconfig reads the current AutoConfigURL ("" when unset).
 func GetPACAutoconfig() (string, error) { return getPACAutoconfig() }
+
+// KillStaleCores terminates mihomo.exe processes launched from any of the
+// given directories (app data root, core dir, install dir) — orphaned
+// cores from a crashed session hold the ports and poison the next start.
+// Returns the number of processes killed. No-op off Windows.
+func KillStaleCores(roots ...string) int { return killStaleCores(roots...) }
+
+// RecoverSystemProxy restores the user's original proxy settings when the
+// previous session died while OUR proxy was enabled (crash, force-kill):
+// the lease file survives the crash, this runs at every boot and no-ops
+// when no lease exists.
+func RecoverSystemProxy() error { return recoverSystemProxy() }
+
+// AttachKillOnCloseJob places the child process into a Windows job object
+// with KILL_ON_JOB_CLOSE: the kernel guarantees the child dies when our
+// process goes away, however it goes away (crash, Task-Manager kill).
+// The returned release func drops the job handle after an orderly stop.
+// Off Windows it is a no-op returning a no-op release.
+func AttachKillOnCloseJob(p *os.Process) (func(), error) {
+	return assignKillOnCloseJob(p)
+}
 
 // IsElevated reports whether the process runs with administrator rights
 // (Windows UAC). TUN mode requires elevation.

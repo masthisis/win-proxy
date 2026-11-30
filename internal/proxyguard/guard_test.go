@@ -114,6 +114,11 @@ func TestGuard_KillSwitch(t *testing.T) {
 		s.ProxyGuard.KillSwitch = true
 	})
 	g.SetExpected(true)
+	// The engine had our proxy on when it stopped (user report 2026-11
+	// scenario: engine gone, machine still routing through a dead port).
+	fp.mu.Lock()
+	fp.state = platform.SysProxyState{Enabled: true, Server: "127.0.0.1:7897"}
+	fp.mu.Unlock()
 
 	g.OnEngineState(nr.CoreStopped)
 	if got := fp.callCount(); got != 1 || fp.calls[0] != "off" {
@@ -134,12 +139,73 @@ func TestGuard_KillSwitch(t *testing.T) {
 	}
 }
 
-func TestGuard_KillSwitchDisabled(t *testing.T) {
+// TestGuard_FailedRemovesStaleProxyUnconditionally: a FAILED engine (crash
+// loop guard tripped) is down for good — a leftover 127.0.0.1 proxy
+// black-holes the whole machine, so it is removed even with the kill-switch
+// setting off (user report 2026-11: "it messed up my entire pc internet").
+func TestGuard_FailedRemovesStaleProxyUnconditionally(t *testing.T) {
+	g, fp, _ := newGuardForTest(t, func(s *settings.Settings) {
+		s.ProxyGuard.Enable = true
+		s.ProxyGuard.KillSwitch = false
+	})
+	g.SetExpected(true)
+	fp.mu.Lock()
+	fp.state = platform.SysProxyState{Enabled: true, Server: "127.0.0.1:7897"}
+	fp.mu.Unlock()
+
+	g.OnEngineState(nr.CoreFailed)
+	if got := fp.callCount(); got != 1 || fp.calls[0] != "off" {
+		t.Fatalf("engine failed must remove OUR stale proxy, calls=%v", fp.calls)
+	}
+	if g.Expected() {
+		t.Fatal("expected must be cleared after removing the stale proxy")
+	}
+	if st := g.Status(); st.LastAction != "engine failed" {
+		t.Fatalf("unexpected last action: %+v", st)
+	}
+}
+
+// TestGuard_FailedNeverTouchesForeignProxy: another app's live proxy is
+// never disabled, whatever the engine does.
+func TestGuard_FailedNeverTouchesForeignProxy(t *testing.T) {
+	g, fp, _ := newGuardForTest(t, nil)
+	g.SetExpected(true)
+	fp.mu.Lock()
+	fp.state = platform.SysProxyState{Enabled: true, Server: "10.0.0.5:3128"}
+	fp.mu.Unlock()
+
+	g.OnEngineState(nr.CoreFailed)
+	if got := fp.callCount(); got != 0 {
+		t.Fatalf("foreign proxy must be left alone, calls=%v", fp.calls)
+	}
+}
+
+// TestGuard_KillSwitchOffSkipsTransientStop: normal stops (restarts,
+// profile switches) keep the setting-gated behavior — kill-switch off means
+// the proxy survives a transient engine stop.
+func TestGuard_KillSwitchOffSkipsTransientStop(t *testing.T) {
+	g, fp, _ := newGuardForTest(t, func(s *settings.Settings) {
+		s.ProxyGuard.Enable = true
+		s.ProxyGuard.KillSwitch = false
+	})
+	g.SetExpected(true)
+	fp.mu.Lock()
+	fp.state = platform.SysProxyState{Enabled: true, Server: "127.0.0.1:7897"}
+	fp.mu.Unlock()
+
+	g.OnEngineState(nr.CoreStopped)
+	if got := fp.callCount(); got != 0 {
+		t.Fatalf("transient stop with kill-switch off must not touch the proxy, calls=%v", fp.calls)
+	}
+}
+
+func TestGuard_KillSwitchDisabledNoStaleProxy(t *testing.T) {
+	// Proxy not enabled at all: nothing to remove regardless of state.
 	g, fp, _ := newGuardForTest(t, func(s *settings.Settings) { s.ProxyGuard.Enable = true })
 	g.SetExpected(true)
 	g.OnEngineState(nr.CoreFailed)
 	if got := fp.callCount(); got != 0 {
-		t.Fatalf("kill-switch off must not touch the proxy, got %d calls", got)
+		t.Fatalf("no stale proxy means no writes, got %d calls", got)
 	}
 }
 

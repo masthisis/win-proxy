@@ -4,7 +4,10 @@
 // machines and CI. The Windows build uses platform_windows.go.
 package platform
 
-import "errors"
+import (
+	"errors"
+	"os"
+)
 
 func setSystemProxy(enabled bool, server, bypass string) error {
 	return errors.New("system proxy is only supported on Windows in this release")
@@ -26,3 +29,11 @@ func getPACAutoconfig() (string, error) {
 }
 
 func isElevated() bool { return false }
+
+func assignKillOnCloseJob(p *os.Process) (func(), error) {
+	return func() {}, nil
+}
+
+func killStaleCores(roots ...string) int { return 0 }
+
+func recoverSystemProxy() error { return nil }

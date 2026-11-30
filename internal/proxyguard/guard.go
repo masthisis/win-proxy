@@ -85,22 +85,45 @@ func New(s *settings.Manager, b *bus.Bus, log *slog.Logger, running func() bool)
 // OnEngineState implements the kill-switch (called by the container for
 // every core:status event): engine down + kill-switch armed + system proxy
 // expected on -> remove the stale proxy so the machine stays usable.
+//
+// Failed engines are special (user report 2026-11: "it messed up my entire
+// pc internet"): when the core crash-loop guard trips, the engine is DOWN
+// for good, and a leftover 127.0.0.1:<mixed> proxy black-holes the whole
+// machine until the next reboot. That stale entry is removed regardless of
+// the kill-switch setting — and only ever OURS: a foreign proxy that took
+// over is never touched. Transient stops (restarts, profile switches) keep
+// the old setting-gated behavior so a short Stop/Start cycle is not fought
+// over.
 func (g *Guard) OnEngineState(state nr.CoreState) {
 	if state == nr.CoreRunning {
+		return
+	}
+	if state == nr.CoreFailed {
+		g.removeStaleProxy("engine failed")
 		return
 	}
 	if !g.Expected() || !g.settings.Get().ProxyGuard.KillSwitch {
 		return
 	}
+	g.removeStaleProxy("killswitch")
+}
+
+// removeStaleProxy clears OUR system proxy entry (if it is still ours) and
+// resets the expectation so the guard stops fighting for it.
+func (g *Guard) removeStaleProxy(action string) {
+	st, err := g.probe()
+	if err != nil || !st.Enabled || st.Server != g.server(g.settings.Get()) {
+		return
+	}
 	if err := g.apply(false, "", ""); err != nil {
-		g.log.Warn("proxy guard: kill-switch could not remove the system proxy", "err", err)
+		g.log.Warn("proxy guard: could not remove the stale system proxy", "err", err)
 		return
 	}
 	g.mu.Lock()
 	g.expected = false
-	g.lastAction = "killswitch"
+	g.lastAction = action
 	g.mu.Unlock()
-	g.log.Info("proxy guard: kill-switch removed the system proxy (engine stopped)")
+	g.log.Info("proxy guard: removed the stale system proxy (" + action + ")")
 	g.emit()
 }
 

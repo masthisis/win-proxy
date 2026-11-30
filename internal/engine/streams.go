@@ -4,12 +4,12 @@ import (
 	"context"
 	"encoding/json"
 	"log/slog"
-	"os"
 	"path/filepath"
 	"sync"
 	"time"
 
 	"github.com/neurorift/neurorift/internal/bus"
+	"github.com/neurorift/neurorift/internal/fsutil"
 	"github.com/neurorift/neurorift/internal/nr"
 )
 
@@ -278,12 +278,8 @@ func joinArrow(parts []string) string {
 func configPathFor(coreDir string) string { return filepath.Join(coreDir, "config.yaml") }
 
 func writeConfigFile(path, text string) error {
-	tmp := path + ".tmp"
-	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
-		return err
-	}
-	if err := os.WriteFile(tmp, []byte(text), 0o644); err != nil {
-		return err
-	}
-	return os.Rename(tmp, path)
+	// Atomic + sharing-violation tolerant: the running core re-reads this
+	// file on hot reloads, and a plain os.Rename over a held handle used to
+	// abort profile/subscription updates while the engine was running.
+	return fsutil.WriteFileAtomic(path, []byte(text), 0o644)
 }

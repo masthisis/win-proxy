@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"runtime"
 	"sync"
 	"syscall"
 	"time"
@@ -34,6 +35,9 @@ type Runner struct {
 	running  bool
 	stopping bool
 	starts   []time.Time
+	// jobRelease drops the kill-on-close job object handle once the process
+	// has exited (user report 2026-11: orphaned cores after hard app kills).
+	jobRelease func()
 	// restart keeps the launch arguments so backoff restarts can reuse them.
 	restart struct {
 		binary, coreDir, configPath string
@@ -88,12 +92,22 @@ func (r *Runner) Start(binary, coreDir, configPath string, extraEnv ...string) e
 		return fmt.Errorf("start core: %w", err)
 	}
 
+	// Kill-on-close job object: whatever happens to THIS process (crash,
+	// Task-Manager kill, os.Exit), the kernel takes the core with it.
+	jobRelease, jerr := platform.AttachKillOnCloseJob(cmd.Process)
+	if jerr != nil {
+		// Benign: e.g. the child already exited. Supervision
+		// continues; only the hard-kill guarantee is lost.
+		jobRelease = nil
+	}
+
 	done := make(chan struct{})
 	r.mu.Lock()
 	r.cmd = cmd
 	r.done = done
 	r.running = true
 	r.stopping = false
+	r.jobRelease = jobRelease
 	r.restart.binary, r.restart.coreDir, r.restart.configPath = binary, coreDir, configPath
 	r.restartEnv = extraEnv
 	r.mu.Unlock()
@@ -147,23 +161,45 @@ func (r *Runner) Start(binary, coreDir, configPath string, extraEnv ...string) e
 }
 
 // Stop terminates the supervised process (idempotent) and waits for exit.
+//
+// Windows fast path (user report 2026-11): Go cannot deliver SIGTERM to a
+// Windows process — the "graceful" attempt was a silent no-op that burned
+// 3+ seconds on EVERY stop (app exit, profile apply, core update), making
+// the app feel unstable and slow to quit. On Windows the process is
+// terminated immediately; the kernel tears down the TUN device when the
+// process handles close.
 func (r *Runner) Stop() {
 	r.mu.Lock()
-	cmd, done, running := r.cmd, r.done, r.running
+	cmd, done, running, release := r.cmd, r.done, r.running, r.jobRelease
 	r.stopping = true
-	r.cmd, r.done = nil, nil
+	r.cmd, r.done, r.jobRelease = nil, nil, nil
 	r.mu.Unlock()
 
 	if cmd == nil || cmd.Process == nil {
+		if release != nil {
+			release()
+		}
 		return
 	}
-	_ = cmd.Process.Signal(syscall.SIGTERM)
+
+	if runtime.GOOS == "windows" {
+		_ = cmd.Process.Kill()
+	} else {
+		_ = cmd.Process.Signal(syscall.SIGTERM)
+	}
 
 	if running && done != nil {
+		grace := 3 * time.Second
+		if runtime.GOOS == "windows" {
+			grace = 2 * time.Second
+		}
 		select {
 		case <-done:
+			if release != nil {
+				release()
+			}
 			return
-		case <-time.After(3 * time.Second):
+		case <-time.After(grace):
 			_ = cmd.Process.Kill()
 		}
 		select {
@@ -171,6 +207,9 @@ func (r *Runner) Stop() {
 		case <-time.After(2 * time.Second):
 			// Process refuses to die; nothing more we can do.
 		}
+	}
+	if release != nil {
+		release()
 	}
 }
 
