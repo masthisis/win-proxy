@@ -175,12 +175,20 @@ CONTRACT.md.
 
 ### 5. #19 — Linux + macOS parity builds
 
-Feature-by-feature behind the existing `internal/platform` build-tag
-contract, one PR per feature: system proxy (gsettings/GNOME + KDE;
-`networksetup` per service on macOS) → autostart (XDG desktop file;
-LaunchAgent) → TUN (Linux `/dev/net/tun` + pkexec guidance; macOS utun) →
-tray parity; CI build matrix (Ubuntu + macOS artifacts, per-OS test/vet
-smoke). The pure-Go engine core needs zero changes.
+> **TRANCHHE 1 LANDED — ships in v2.0.0.** System proxy on Linux
+> (gsettings — every glib desktop; KDE reported unsupported rather than
+> half-written) and macOS (networksetup per service), both under the full
+> #135 proxy-lease discipline (snapshot-once, restore-on-disable, crash
+> recovery, foreign-proxy respect — shared flow in lease_nix.go,
+> fake-backend tested on every platform). PDEATHSIG child guarantee on
+> Linux (the job-object counterpart; the core dies with the GUI whatever
+> kills the GUI) + stale-core sweeps (/proc on Linux, pgrep on macOS).
+> Autostart rides Wails v3's AutostartManager (XDG desktop file on Linux,
+> LaunchAgent on macOS — verified present in v3.1.0). CI test matrix
+> (Ubuntu + macOS legs), Release builds: Linux x64 tar.gz + macOS
+> arm64/amd64 zips + checksums-all-platforms.txt. TUN parity (Linux
+> /dev/net/tun root guidance, macOS utun) and KDE kioslaverc remain
+> documented follow-ups.
 
 ### 6. #73 — Android (research track, separate product)
 
