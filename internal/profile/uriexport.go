@@ -233,10 +233,13 @@ func transportOf(raw map[string]any) (net, path, host string) {
 		o := subMap(raw, "httpupgrade-opts")
 		path = strOf(o["path"])
 		host = strOf(o["host"])
-	case "splithttp":
-		o := subMap(raw, "splithttp-opts")
+	case "xhttp", "splithttp":
+		o := subMap(raw, "xhttp-opts")
+		if len(o) == 0 {
+			o = subMap(raw, "splithttp-opts") // pre-normalization nodes
+		}
 		path = strOf(o["path"])
-		host = strOf(o["host"])
+		host = firstStrList(o, "host")
 	case "http":
 		o := subMap(raw, "http-opts")
 		path = firstStrList(o, "path")
@@ -384,7 +387,10 @@ func exportVLESSLink(raw map[string]any, name string) string {
 		if host != "" {
 			q.Set("host", host)
 		}
-	case "httpupgrade", "splithttp":
+	case "httpupgrade", "xhttp", "splithttp":
+		if net == "splithttp" {
+			net = "xhttp" // Xray's current name; splithttp stays an alias
+		}
 		q.Set("type", net)
 		if path != "" {
 			q.Set("path", path)

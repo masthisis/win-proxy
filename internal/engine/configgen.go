@@ -343,6 +343,13 @@ func (g *ConfigGen) generateClash(s settings.Settings, active profile.Summary) (
 		return "", fmt.Errorf("clash profile root is not a mapping")
 	}
 
+	// XHTTP naming (user-reported: configs healthy in v2rayNG were dead
+	// here): Xray writes the transport as `network: splithttp`, mihomo
+	// implements it as `network: xhttp` only and silently falls back to
+	// raw TCP+TLS otherwise. Rewrite the naming on the user's proxies
+	// in place; every other key stays verbatim (profile.NormalizeXHTTPSeq).
+	profile.NormalizeXHTTPSeq(mapListValue(rootMap, "proxies"))
+
 	setStr := func(key, val string) { setMapKey(rootMap, key, scalarNode(val)) }
 	setStr("mode", s.Mode)
 	setInt := func(key string, val int) { setMapKey(rootMap, key, scalarIntNode(val)) }

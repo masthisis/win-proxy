@@ -143,7 +143,7 @@ func applyTLS(m *yamlx.OMap, tlsEnabled bool, sniKey, sni string, alpn []string,
 }
 
 // applyNetwork emits the transport block for ws / grpc / h2 / httpupgrade /
-// splithttp(xhttp) networks. Returns the mihomo network name.
+// xhttp (Xray alias: splithttp) networks. Returns the mihomo network name.
 func applyNetwork(m *yamlx.OMap, network, path, host, serviceName string) string {
 	network = strings.ToLower(network)
 	switch network {
@@ -181,12 +181,16 @@ func applyNetwork(m *yamlx.OMap, network, path, host, serviceName string) string
 		m.Set("network", "httpupgrade").Set("httpupgrade-opts", opts)
 		return "httpupgrade"
 	case "xhttp", "splithttp":
+		// Xray calls this transport "splithttp" (kept as an alias); mihomo
+		// only implements it as "xhttp" (see transport.go). Emit mihomo's
+		// spelling so imported Xray links actually dial XHTTP instead of
+		// silently falling back to raw TCP+TLS.
 		opts := newOMap().Set("path", orDefault(path, "/"))
 		if host != "" {
 			opts.Set("host", host)
 		}
-		m.Set("network", "splithttp").Set("splithttp-opts", opts)
-		return "splithttp"
+		m.Set("network", "xhttp").Set("xhttp-opts", opts)
+		return "xhttp"
 	case "http":
 		// TCP with HTTP obfs header (v2ray "tcp + headerType=http").
 		opts := newOMap().Set("path", []string{orDefault(path, "/")})

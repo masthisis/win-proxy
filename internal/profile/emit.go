@@ -33,14 +33,17 @@ func NodeToAny(n Node) any {
 	}
 }
 
-// RenderProviderYAML serializes nodes into provider-file YAML.
+// RenderProviderYAML serializes nodes into provider-file YAML. Nodes are
+// normalized on the way out: splithttp (Xray naming) becomes xhttp (mihomo
+// naming), so provider files written before that fix heal on the next
+// materialization without re-importing the subscription.
 func RenderProviderYAML(nodes []Node) ([]byte, error) {
 	if len(nodes) == 0 {
 		return nil, fmt.Errorf("no nodes to render")
 	}
 	proxies := make([]any, 0, len(nodes))
 	for _, n := range nodes {
-		proxies = append(proxies, NodeToAny(n))
+		proxies = append(proxies, normalizeXHTTPAny(NodeToAny(n)))
 	}
 	out, err := yaml.Marshal(&ProviderFile{Proxies: proxies})
 	if err != nil {

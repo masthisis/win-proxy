@@ -101,7 +101,9 @@ func decodeClash(text string) (*DecodeResult, error) {
 				ordered.Set(k, p[k])
 			}
 		}
-		nodes = append(nodes, Node{Name: name, Raw: ordered})
+		// Xray-family subscriptions spell the XHTTP transport
+		// "splithttp"; mihomo needs "xhttp" (see transport.go).
+		nodes = append(nodes, Node{Name: name, Raw: normalizeXHTTPOMap(ordered)})
 	}
 	if len(nodes) == 0 {
 		return nil, fmt.Errorf("clash yaml proxies have no usable entries")

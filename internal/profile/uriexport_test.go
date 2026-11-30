@@ -70,7 +70,8 @@ func mustKeep(t *testing.T, m1, m2 map[string]any, keys ...string) {
 	t.Helper()
 	for _, k := range keys {
 		if k == "ws-opts" || k == "grpc-opts" || k == "h2-opts" ||
-			k == "http-opts" || k == "httpupgrade-opts" || k == "splithttp-opts" {
+			k == "http-opts" || k == "httpupgrade-opts" || k == "splithttp-opts" ||
+			k == "xhttp-opts" {
 			continue // compared separately per transport
 		}
 		if m1[k] != m2[k] {
