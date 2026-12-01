@@ -205,6 +205,12 @@ same subscriptions.
 ## Agent-filed backlog (after the user-requested set, or as small
 companion items when a cycle has capacity left)
 
+- **#155 — LAN sharing hardening** (authentication / IP allowlist for
+  allow-lan, open-relay risk today) — filed 2026-12-01 after verifying the
+  repo emits `bind-address: "*"` with NO authentication/lan-allowed-ips
+  anywhere; full mihomo schema (lan-allowed-ips, lan-disallowed-ips,
+  authentication, skip-auth-prefixes) from wiki.metacubex.one/en/config/
+  general on the issue; mode-none keeps today's output byte-identical.
 - **#152 — DNS override panel** (nameserver-policy / hosts / fake-ip-filter
   editor, Clash Verge Rev + v2rayN parity) — filed 2026-12-01 with the full
   verified schema from wiki.metacubex.one/en/config/dns (nameserver-policy
