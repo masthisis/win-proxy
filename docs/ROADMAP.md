@@ -237,7 +237,11 @@ companion items when a cycle has capacity left)
 - **#100 — TLS ClientHello fragmentation** — no mihomo support; Xray-core
   only, sidecar/upstream paths documented on the issue.
 - **#108 — per-proxy traffic accounting** (mihomo external controller
-  surface; v2rayN server-statistics parity).
+  surface; v2rayN server-statistics parity) — refined 2026-12-02 with chain
+  semantics verified against mihomo v1.19.34 `constant/adapters.go`
+  (`chains[0]` = final outbound node, deepest-hop-first) and the required
+  poll-delta accounting (snapshot counters are cumulative per connection,
+  closed connections vanish — last-seen bytes must be flushed once).
 - **#76 — pause traffic sampling / chart work while the window is hidden**
   (frontend-only; Clash Verge Rev's CPU fix). Visibility-gated ring-buffer
   pushes in `store.ts`.
