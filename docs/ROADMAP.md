@@ -124,6 +124,11 @@ icon set and README identity ship in the same release.
 
 ### 2. #14 — TUN service mode (no UAC prompt on every launch)
 
+> **Issue #14 is CLOSED** (verified 2026-12-02) — the closed contract is the
+> Stage-1+2 delivery (service foundation + core handoff, shipped v1.9.0/v1.10.0).
+> Stage 3 below is *not* part of the closed contract; items there would need
+> their own owner-ordered issues before any work.
+
 Staged delivery; each stage is a shippable, compiling, tested increment.
 
 - **Stage 1 — service foundation.** `neurorift.exe` doubles as a Windows
@@ -195,6 +200,9 @@ CONTRACT.md.
 > documented follow-ups.
 
 ### 6. #73 — Android (research track, separate product)
+
+> **Issue #73 is CLOSED** (verified 2026-12-02) — the research plan lives on
+> the issue; nothing here is queued for this repository.
 
 Not implementable inside this Wails v3 desktop codebase. Plan posted on the
 issue: sibling repository (`neurorift-android`), Kotlin app embedding the
