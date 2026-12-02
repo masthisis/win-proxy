@@ -237,7 +237,12 @@ companion items when a cycle has capacity left)
 - **#114 — per-profile enhancement chain** (YAML merge docs + config
   scripts, Clash Verge Rev parity) — filed 2026-11-25 with a full plan
   (merge semantics, goja sandbox, configgen hook, two-layer validation).
-  The last big config-shaping gap vs competitors.
+  Refined 2026-12-02: CVR's exact merge semantics verified from their
+  main-branch source (deep merge with dns-shallow-extend + hosts-replace
+  exceptions; prepend-/append-/delete-by-name sequence operators with
+  auto-add-to-first-select-group; chain order merge→script→rules→proxies→
+  groups→global merge→global script). The last big config-shaping gap vs
+  competitors.
 - **#115 — rule-providers management** (mihomo rule-sets .mrs/yaml/text +
   RULE-SET rules GUI) — filed 2026-11-25, schema verified against
   mihomo v1.19.34 rules/provider/parse.go; carries health badges via the
