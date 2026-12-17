@@ -223,6 +223,14 @@ same subscriptions.
 ## Agent-filed backlog (after the user-requested set, or as small
 companion items when a cycle has capacity left)
 
+- **#172 — one-click import via URL scheme** (neurorift:// own handler +
+  opt-in clash://install-config; Verge Rev / FlClash / v2rayN parity) —
+  filed 2026-12-18 after verifying no URL-scheme handling exists anywhere
+  in the tree; scheme format + registry pattern verified from
+  clashvergerev.com/en/guide/url_schemes; activation forwarding reuses the
+  #32-fixed single-instance event window (WM_COPYDATA on the FindWindow-
+  visible hidden window); clash:// registration default OFF so we never
+  hijack another client's handler; confirmation dialog always runs.
 - **#155 — LAN sharing hardening** (authentication / IP allowlist for
   allow-lan, open-relay risk today) — filed 2026-12-01 after verifying the
   repo emits `bind-address: "*"` with NO authentication/lan-allowed-ips
