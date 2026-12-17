@@ -7,7 +7,17 @@ the standard workflow: issue → branch → PR → CI → squash-merge, followed
 release train (version bump, changelog, tag). This file is kept in sync
 whenever issues close.
 
-Released: v2.0.1 (2026-11-30) — XHTTP hotfix: Xray "splithttp"-named
+Released: v3.0.0 (2026-12-17) — the stability release, built directly on the
+owner's standing orders ("start in ANY SITUATION", "no other app may block
+it", "when I close it, nothing stays behind"): the startup health wait
+survives transient core crashes through the supervised-restart window instead
+of failing on the first exit; startup errors now quote the core's own last
+console lines (and give the antivirus hint on silent deaths); AV-quarantined
+or spawn-denied core binaries self-heal through a re-download + one retry;
+foreign port squatters are dodged automatically by moving to a persisted
+free port; a final shutdown sweep terminates any of our leftover core
+processes after the normal stop paths. Bundled mihomo bumped to v1.19.35 and
+the compact close-all now confirms first. v2.0.1 (2026-11-30) — XHTTP hotfix: Xray "splithttp"-named
 configs (dead in mihomo, healthy in v2rayNG) connect (#149, PR #150);
 v2.0.0 (2026-11-30) — the cross-platform era: Linux + macOS
 parity builds (#19, PR #145); v1.20.0 country bypass presets (#131);

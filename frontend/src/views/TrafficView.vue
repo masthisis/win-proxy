@@ -13,6 +13,7 @@ import { t } from "../lib/i18n";
 import { fmtBytes } from "../lib/format";
 import * as Proxy from "../../bindings/github.com/neurorift/neurorift/proxyservice.js";
 import { toast, errMsg } from "../lib/toast";
+import { askConfirm } from "../lib/confirm";
 
 const tab = ref<"conn" | "logs">("conn");
 const closing = ref(false);
@@ -20,11 +21,17 @@ const closing = ref(false);
 const connCount = computed(() => store.connections?.items?.length ?? 0);
 
 async function closeAll(): Promise<void> {
-  if (closing.value) return;
+  if (closing.value || connCount.value === 0) return;
+  const ok = await askConfirm({
+    title: t("conn.confirmCloseAllTitle"),
+    body: t("conn.confirmCloseAllBody", { n: connCount.value }),
+    confirmLabel: t("conn.closeAll"),
+    danger: true,
+  });
+  if (!ok) return;
   closing.value = true;
   try {
     await Proxy.CloseAllConnections();
-    toast.success(t("connections.closedAll"));
   } catch (e) {
     toast.error(errMsg(e));
   } finally {
@@ -52,7 +59,7 @@ async function closeAll(): Promise<void> {
         ·
         <span class="up">↑ {{ fmtBytes(store.connections?.uploadTotal) }}</span>
       </span>
-      <button class="btn sm" :disabled="closing" @click="closeAll()">
+      <button class="btn sm" :disabled="closing || connCount === 0" @click="closeAll()">
         {{ t("traffic.closeAll") }}
       </button>
     </div>

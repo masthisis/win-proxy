@@ -35,6 +35,14 @@ type Runner struct {
 	running  bool
 	stopping bool
 	starts   []time.Time
+	// restarting marks the window between an unexpected exit and the
+	// supervised relaunch (backoff sleep). The health wait uses it to tell
+	// "died, restart pending" (keep waiting — owner order 2026-12-17:
+	// the engine must start in any situation) from "gave up" (fail fast).
+	restarting bool
+	// gaveUp marks the crash-loop guard having tripped; cleared by Stop()
+	// so an explicit later Start gets a clean slate.
+	gaveUp bool
 	// jobRelease drops the kill-on-close job object handle once the process
 	// has exited (user report 2026-11: orphaned cores after hard app kills).
 	jobRelease func()
@@ -63,6 +71,22 @@ func (r *Runner) Running() bool {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	return r.running
+}
+
+// Restarting reports whether a supervised relaunch is pending (the backoff
+// window after an unexpected exit, before the crash-loop guard gives up).
+func (r *Runner) Restarting() bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.restarting
+}
+
+// GaveUp reports whether the crash-loop guard has tripped (manual action
+// required).
+func (r *Runner) GaveUp() bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.gaveUp
 }
 
 // Start launches the core binary. It returns after the process is spawned;
@@ -143,15 +167,22 @@ func (r *Runner) Start(binary, coreDir, configPath string, extraEnv ...string) e
 		if giveUp {
 			detail := fmt.Sprintf("mihomo core crash-loop guard engaged: %d starts within 2 minutes; last exit: %v", starts, waitErr)
 			r.logLine(fmt.Sprintf("[neurorift] core exited (%v); crash-loop guard engaged — manual restart required", waitErr))
+			r.mu.Lock()
+			r.gaveUp = true
+			r.mu.Unlock()
 			if r.onCrashLoop != nil {
 				go r.onCrashLoop(detail)
 			}
 			return
 		}
 		r.logLine(fmt.Sprintf("[neurorift] core exited unexpectedly (%v); restarting in %s", waitErr, backoff))
+		r.mu.Lock()
+		r.restarting = true
+		r.mu.Unlock()
 		time.Sleep(backoff)
 		r.mu.Lock()
 		stillStopping := r.stopping
+		r.restarting = false
 		r.mu.Unlock()
 		if stillStopping {
 			return
@@ -175,6 +206,8 @@ func (r *Runner) Stop() {
 	r.mu.Lock()
 	cmd, done, running, release := r.cmd, r.done, r.running, r.jobRelease
 	r.stopping = true
+	r.restarting = false
+	r.gaveUp = false
 	r.cmd, r.done, r.jobRelease = nil, nil, nil
 	r.mu.Unlock()
 

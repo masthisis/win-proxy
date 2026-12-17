@@ -1,5 +1,82 @@
 # Changelog
 
+## v3.0.0 — the stability release: start in any situation, leave nothing behind
+
+Two standing owner orders drove this release:
+
+1. **"It should open and start whenever I want, in ANY situation — no
+   antivirus, no other app, may ever block this proxy system."**
+2. **"When I close it, it should completely shut off — nothing left open,
+   nothing interfering with other applications."**
+
+### The engine now survives transient core crashes (the "one time works,
+one time doesn't" bug)
+
+Before: if the mihomo core died ONCE during startup — a port rebind race, a
+one-off crash — the health wait immediately declared "core exited during
+startup" and tore the engine down, even though the supervisor was already
+relaunching the core a second later. One bad moment became a dead engine
+until the next manual start.
+
+Now: the health wait distinguishes **"died, supervised restart in flight"**
+(keep waiting — the engine self-heals when the relaunch comes up) from
+**"gave up for good"** (the crash-loop guard tripped; fail fast). The
+restart window is observable on both hosts — the local runner and the TUN
+service — and a single transient crash recovers without any user action.
+
+### Startup errors now quote the core's own words
+
+"Core exited during startup" alone was a dead end. The engine now keeps the
+last core console lines and appends them to every startup failure, so the
+actual mihomo FATAL reason (config error, port bind, geodata) is on the
+dashboard instead of buried in a log file. When the process dies **without
+printing anything at all** — the classic signature of an antivirus or
+SmartScreen kill, not a config error — the error says exactly that and tells
+the user what to do (check the AV protection history, add an exclusion).
+
+### Antivirus quarantine self-heal
+
+If the core binary vanishes between install and launch (AV quarantine), or
+the spawn is denied, or the core dies with zero output, NeuroRift re-downloads
+the core once and retries the launch before declaring failure. Config errors
+(the core prints its reason and dies) still fail fast with the reason quoted.
+
+### Foreign port squatters no longer block the app
+
+Another proxy, a dev server, anything squatting the mixed/controller/speed-test
+port used to crash-loop the core on bind failure. NeuroRift now detects the
+conflict after sweeping its own orphans, moves to a free port, **persists the
+choice** and regenerates the config — the system proxy and PAC follow the new
+port automatically, and the switch is logged.
+
+### Shutdown leaves nothing behind
+
+Graceful exits already restored the system proxy, cleared the PAC URL,
+stopped the engine and released the single-instance lock. A final
+**shutdown sweep** now also terminates any core process of ours that is
+somehow still alive after the normal stop paths (failed stop, a service-mode
+relaunch racing the shutdown, a half-dead orphan) — only NeuroRift's own
+binaries are ever touched. Hard kills keep the kernel-level guarantees
+(kill-on-close job object, PDEATHSIG) plus the boot-time proxy lease
+recovery.
+
+### Also in this release
+
+- **Bundled core bumped to mihomo v1.19.35** (was v1.19.34); the offline
+  fallback tag follows.
+- **Close-all connections now asks first** (compact Traffic view): the
+  destructive no-confirm close-all is gone, the button disables when there
+  are no connections, and the dead success-toast key that never rendered is
+  removed.
+
+### Verification
+
+43 engine tests (8 new: restart-window tolerance, fast-fail on a given-up
+host, core-tail quoting + cap, port healing, self-heal triage, runner
+backoff-window observability), full internal suite green, vue-tsc + vite
+production build green, i18n audit clean (no dead keys), Windows GUI build
+verified.
+
 ## v2.0.1 — XHTTP hotfix: Xray "splithttp" configs finally connect (#149)
 
 The configs that were "healthy in v2rayNG but dead here" are fixed. The

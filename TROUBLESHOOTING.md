@@ -15,16 +15,41 @@ shows a blue dialog before the first run.
 - Corporate machines with enforced SmartScreen policies need a one-time
   exception from the IT admin.
 
-## 2. Antivirus removed or blocks the exe
+## 2. Antivirus removed or blocks the exe (or the core)
 
 Go binaries without a signature are occasionally quarantined by aggressive
-heuristics.
+heuristics — this applies to `neurorift.exe` **and** to the mihomo core
+(`%APPDATA%\NeuroRift\core\mihomo.exe`).
 
 - Check the AV quarantine / protection history; restore the file and add an
   exclusion for the NeuroRift folder.
-- Re-extract the zip if the exe was deleted.
+- Since v3.0.0 the core self-heals: a core binary that vanishes (quarantine),
+  a spawn that is denied, or a core that dies without printing a single line
+  triggers an automatic re-download + one relaunch. When the re-download is
+  also blocked, the error says so — then only an AV exclusion helps.
+- If the engine ever fails with "core exited during startup", the error now
+  includes the core's own last console lines — that text is the actual
+  reason and is the fastest path to a diagnosis.
 
-## 3. Nothing happens at all (no window, no dialog)
+## 3. "Engine failed to start: core exited during startup"
+
+The app started fine; the mihomo core process died before its API came up.
+Since v3.0.0:
+
+- A core that crashes **once** no longer fails the start — the engine waits
+  through the automatic supervised relaunch and recovers on its own.
+- The failure message quotes the core's last output. A YAML/`FATAL` line
+  means a config or subscription problem; **no output at all** points at
+  antivirus/SmartScreen (see item 2).
+- Another application squatting one of our ports (mixed 7897, controller
+  9097, speed-test 19097) no longer blocks the start — NeuroRift moves to a
+  free port automatically and remembers it (the switch is in the log and
+  Settings → Ports).
+- Still failing? `Win + R` → `%APPDATA%\NeuroRift\logs` → `neurorift.log`,
+  and send the `core line=...` entries around the failure timestamp (or use
+  About → Report a problem).
+
+## 4. Nothing happens at all (no window, no dialog)
 
 Requirements check first: **Windows 10 (1803+) or 11, 64-bit**. Windows 7/8
 and 32-bit systems are not supported.
@@ -39,7 +64,7 @@ If the requirements are met:
 Since 1.0.1 the app also shows an error dialog for exactly these cases —
 if you see neither window nor dialog, item 1 or 2 above is blocking the exe.
 
-## 4. "WebView2 Runtime required" dialog
+## 5. "WebView2 Runtime required" dialog
 
 NeuroRift renders its window with the Microsoft WebView2 Runtime. It ships
 with current Windows 10/11, but is missing on older builds, LTSC editions
@@ -51,7 +76,7 @@ and stripped-down installs.
   https://developer.microsoft.com/microsoft-edge/webview2/
   then start NeuroRift again.
 
-## 5. App is "already running" but no window
+## 6. App is "already running" but no window
 
 NeuroRift is single-instance and closes **to the tray**.
 
@@ -59,7 +84,7 @@ NeuroRift is single-instance and closes **to the tray**.
   the NeuroRift icon, or right-click → **Show NeuroRift**.
 - A stale instance can be ended via Task Manager (`neurorift.exe`).
 
-## 6. First start fails / hangs at "downloading core"
+## 7. First start fails / hangs at "downloading core"
 
 v1.0.2 made first-run install network-independent in three layers:
 
@@ -80,7 +105,7 @@ If it still fails: keep the bundled `core/mihomo.exe` next to the app, or
 open **Settings → Core → GitHub mirror prefix** and set a mirror (e.g. a
 ghproxy-style prefix), then retry.
 
-## 7. The app takes a very long time to open
+## 8. The app takes a very long time to open
 
 First, quantify it: open **About → Startup timing**. It shows how long each
 launch phase took inside the app (the same `boot phases ms:` line is written
@@ -105,7 +130,7 @@ to both log files on every launch).
 - **Large `container` value** — unusually slow disk or profile store.
   If it exceeds a few hundred milliseconds, file a bug with the phase table.
 
-## 8. Where everything lives
+## 9. Where everything lives
 
 | Path | Content |
 | --- | --- |
@@ -117,7 +142,7 @@ to both log files on every launch).
 Deleting the `%APPDATA%\NeuroRift` folder performs a full reset (profiles and
 settings included).
 
-## 9. Portable mode (#18)
+## 10. Portable mode (#18)
 
 NeuroRift can run fully portable: all state (settings, profiles, speed
 history, logs, core, reports) lives in a `data\` folder **next to

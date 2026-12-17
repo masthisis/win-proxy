@@ -231,7 +231,24 @@ func NewContainer() (*Container, error) {
 }
 
 // Close releases resources.
+//
+// OWNER ORDER 2026-12-17 ("when I close the application it should not leave
+// anything open and interfere with other applications"): the last line of
+// defense after Engine.Stop — sweep any core process of OURS that is somehow
+// still alive (a failed stop path, a service-mode relaunch racing the
+// shutdown, a half-dead orphan). Graceful exits, the kill-on-close job
+// object and PDEATHSIG already cover the normal paths; this closes the gap
+// for the abnormal ones. Only OUR binaries are ever touched.
 func (c *Container) Close() {
+	if coreDir := c.Engine.Core.CoreDir; coreDir != "" {
+		exe := ""
+		if p, err := os.Executable(); err == nil {
+			exe = filepath.Dir(p)
+		}
+		if n := platform.KillStaleCores(coreDir, exe, filepath.Dir(coreDir)); n > 0 {
+			c.Log.Info("shutdown sweep: terminated leftover core processes", "count", n)
+		}
+	}
 	if c.logFile != nil {
 		_ = c.logFile.Close()
 	}
