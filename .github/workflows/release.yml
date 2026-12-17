@@ -13,7 +13,7 @@ concurrency:
   cancel-in-progress: false
 
 env:
-  MIHOMO_TAG: v1.19.34
+  MIHOMO_TAG: v1.19.35
 
 jobs:
   build-windows:

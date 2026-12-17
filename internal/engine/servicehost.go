@@ -26,6 +26,11 @@ import (
 // coreHost is the lifecycle surface the Manager needs from either host.
 type coreHost interface {
 	Running() bool
+	// Restarting reports the supervised-backoff window after an unexpected
+	// exit (before the crash-loop guard gives up). The Manager's health wait
+	// keeps waiting through this window instead of failing (owner order
+	// 2026-12-17: the engine must start in any situation).
+	Restarting() bool
 	Start(binary, coreDir, configPath string, extraEnv ...string) error
 	Stop()
 }
@@ -41,6 +46,7 @@ type serviceHost struct {
 	session    *nrservice.Session
 	running    bool
 	stopping   bool
+	restarting bool // backoff window: died, supervised relaunch pending
 	starts     []time.Time
 	pollCancel context.CancelFunc
 	restart    struct {
@@ -62,6 +68,14 @@ func (h *serviceHost) Running() bool {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	return h.running
+}
+
+// Restarting reports whether a supervised relaunch is pending (the backoff
+// window after the service reported an unexpected core exit).
+func (h *serviceHost) Restarting() bool {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return h.restarting
 }
 
 // Start asks the service to spawn the core. The service path-pins the
@@ -100,6 +114,7 @@ func (h *serviceHost) Stop() {
 	h.session = nil
 	wasRunning := h.running
 	h.running = false
+	h.restarting = false
 	cancel := h.pollCancel
 	h.pollCancel = nil
 	h.mu.Unlock()
@@ -184,10 +199,13 @@ func (h *serviceHost) check() {
 		return
 	}
 	h.logLine(fmt.Sprintf("[neurorift] service core exited unexpectedly%s; restarting in %s", detail, backoff))
+	h.mu.Lock()
+	h.restarting = true
+	h.mu.Unlock()
 	time.Sleep(backoff)
-
 	h.mu.Lock()
 	stopping := h.stopping
+	h.restarting = false
 	h.mu.Unlock()
 	if stopping {
 		return

@@ -2,11 +2,14 @@ package engine
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"net"
 	"os"
 	"path/filepath"
+	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -89,6 +92,11 @@ type Manager struct {
 	detail    string
 	startedAt time.Time
 	apiPort   int
+	// coreTailMu guards coreTail, the last few core console lines kept so
+	// start failures can quote the core's own error (owner order 2026-12-17:
+	// "core exited during startup" alone is not actionable).
+	coreTailMu sync.Mutex
+	coreTail   []string
 	// applyMu serializes config (re)applications.
 	applyMu sync.Mutex
 	// onReady callbacks fire once the API answers (failover watchdog hook).
@@ -109,8 +117,7 @@ func NewManager(s *settings.Manager, p *profile.Manager, b *bus.Bus, coreDir str
 		},
 	}
 	m.Runner = NewRunner(func(line string) {
-		b.Emit(nr.EventCoreConsole, line)
-		log.Info("core", "line", line)
+		m.coreLog(line)
 	})
 	// Issue #36: surface the crash-loop guard to the problem-reporting
 	// pipeline through the bus (keeps the engine decoupled from reporting).
@@ -176,8 +183,7 @@ func (m *Manager) pickHost(s settings.Settings) coreHost {
 			m.Log.Info("core will run inside the NeuroRiftService (TUN service mode)")
 			return newServiceHost(
 				func(line string) {
-					m.Bus.Emit(nr.EventCoreConsole, line)
-					m.Log.Info("core", "line", line)
+					m.coreLog(line)
 				},
 				func(detail string) { m.Bus.Emit(nr.EventCoreCrashLoop, detail) },
 			)
@@ -186,6 +192,37 @@ func (m *Manager) pickHost(s settings.Settings) coreHost {
 			"serviceErr", err)
 	}
 	return m.Runner
+}
+
+// coreLog forwards one core console line to the UI and the app log and
+// keeps a short tail so start failures can quote the core's own error.
+func (m *Manager) coreLog(line string) {
+	m.Bus.Emit(nr.EventCoreConsole, line)
+	m.Log.Info("core", "line", line)
+	m.coreTailMu.Lock()
+	m.coreTail = append(m.coreTail, line)
+	if len(m.coreTail) > 8 {
+		m.coreTail = m.coreTail[len(m.coreTail)-8:]
+	}
+	m.coreTailMu.Unlock()
+}
+
+// coreTailText returns the last core console lines joined for error details.
+func (m *Manager) coreTailText() string {
+	m.coreTailMu.Lock()
+	defer m.coreTailMu.Unlock()
+	return strings.Join(m.coreTail, " | ")
+}
+
+// exitedDetail renders the "core exited during startup" error WITH the
+// core's own last words — or, when the process died without printing
+// anything at all, the antivirus hint (a silent instant exit is the classic
+// signature of an AV/SmartScreen block, not a config error).
+func (m *Manager) exitedDetail() string {
+	if tail := m.coreTailText(); tail != "" {
+		return "core exited during startup — last core output: " + tail
+	}
+	return "core exited during startup without any output — the core binary was most likely blocked by antivirus or SmartScreen; check the antivirus protection history and add an exclusion for the NeuroRift folder, then start again"
 }
 
 func (m *Manager) setState(state nr.CoreState, detail string) {
@@ -206,6 +243,13 @@ func (m *Manager) setState(state nr.CoreState, detail string) {
 
 // Start ensures the core binary, generates the config, launches the core,
 // waits for the API to become healthy and starts the stream consumers.
+//
+// OWNER ORDER 2026-12-17 ("open and start in ANY SITUATION"): when the first
+// supervised launch fails in a way that points at a blocked or quarantined
+// binary (file vanished, spawn denied, exit without any console output), the
+// core is re-downloaded once and the launch retried before the engine is
+// declared failed. Ordinary config errors (the core prints its FATAL reason
+// and dies) fail fast with that reason quoted.
 func (m *Manager) Start(ctx context.Context) error {
 	if m.host.Running() {
 		return nil
@@ -218,21 +262,59 @@ func (m *Manager) Start(ctx context.Context) error {
 		return err
 	}
 
-	if err := m.writeConfig(); err != nil {
+	if err := m.launch(ctx, binary); err != nil {
+		if ctx.Err() != nil || !m.healWorthTrying(err, binary) {
+			_ = m.Stop()
+			m.setState(nr.CoreFailed, err.Error())
+			return err
+		}
+		m.Log.Warn("core did not come up; re-downloading the core and retrying once", "err", err)
+		fresh, rerr := m.Core.EnsureInstalled(context.WithoutCancel(ctx), m.Settings.Get().Core.Channel)
+		if rerr != nil {
+			err = fmt.Errorf("%v — self-heal re-download failed: %v", err, rerr)
+		} else if err2 := m.launch(ctx, fresh); err2 != nil {
+			err = err2
+		} else {
+			m.afterHealthyStart(ctx)
+			return nil
+		}
+		_ = m.Stop()
 		m.setState(nr.CoreFailed, err.Error())
 		return err
 	}
+	m.afterHealthyStart(ctx)
+	return nil
+}
+
+// launch performs one supervised launch attempt: sweep orphans, heal foreign
+// port conflicts, write the config, pick the host, start the core and wait
+// for it to become healthy.
+func (m *Manager) launch(ctx context.Context, binary string) error {
+	m.coreTailMu.Lock()
+	m.coreTail = nil
+	m.coreTailMu.Unlock()
 
 	s := m.Settings.Get()
-	cfgPath := configPathFor(m.Core.CoreDir)
+
 	// Sweep orphaned cores from a previous session (crash, hard kill): they
 	// still hold the mixed/controller ports and would make the new core
 	// crash-loop on bind failure. Only OUR binaries (app data root, core dir,
-	// install dir) are ever touched.
+	// install dir) are ever touched. Runs BEFORE the port healing so our own
+	// leftovers do not look like foreign squatters.
 	if n := platform.KillStaleCores(m.Core.CoreDir, exeDir(), filepath.Dir(m.Core.CoreDir)); n > 0 {
 		m.Log.Info("killed orphaned core processes from a previous session", "count", n)
 		time.Sleep(300 * time.Millisecond) // let the OS release the ports
 	}
+
+	// Foreign port squatters (another proxy, a dev server, anything bound to
+	// our ports) used to crash-loop the core on bind failure; heal instead.
+	s = m.healPorts(s)
+
+	if err := m.writeConfig(); err != nil {
+		return err
+	}
+
+	cfgPath := configPathFor(m.Core.CoreDir)
 	// SAFE_PATHS whitelists our provider/clash directories which live
 	// outside the core home dir (mihomo otherwise rejects provider paths).
 	safePaths := "SAFE_PATHS=" + filepath.Dir(m.Core.CoreDir)
@@ -243,7 +325,6 @@ func (m *Manager) Start(ctx context.Context) error {
 	m.host = host
 	m.mu.Unlock()
 	if err := m.host.Start(binary, m.Core.CoreDir, cfgPath, safePaths); err != nil {
-		m.setState(nr.CoreFailed, err.Error())
 		return err
 	}
 
@@ -254,24 +335,108 @@ func (m *Manager) Start(ctx context.Context) error {
 
 	m.setState(nr.CoreStarting, "waiting for core")
 	if err := m.waitHealthy(ctx, s.Ports.Mixed); err != nil {
-		_ = m.Stop()
-		m.setState(nr.CoreFailed, err.Error())
 		return err
 	}
 	ver, _ := m.api.Version(ctx)
 	m.mu.Lock()
 	m.version = ver
 	m.mu.Unlock()
+	return nil
+}
 
+// afterHealthyStart starts the stream consumers and flips to running.
+func (m *Manager) afterHealthyStart(ctx context.Context) {
 	m.streams = NewStreams(m, m.api, m.Bus)
 	m.streams.Start(ctx)
-
 	m.setState(nr.CoreRunning, "")
-	m.Log.Info("engine started", "core", ver)
+	m.Log.Info("engine started", "core", m.version)
 	for _, f := range m.onReady {
 		go f(ctx)
 	}
-	return nil
+}
+
+// healWorthTrying reports whether a failed launch should trigger the
+// self-heal retry (re-download + relaunch once). True only for failures that
+// a fresh binary could fix: the file vanished (antivirus quarantine), the
+// spawn was denied, or the process died without printing a single line
+// (classic AV/SmartScreen kill). A core that printed a FATAL reason and died
+// is a config problem — re-downloading would only burn time.
+func (m *Manager) healWorthTrying(launchErr error, binary string) bool {
+	if launchErr == nil {
+		return false
+	}
+	if _, statErr := os.Stat(binary); statErr != nil {
+		return true // binary gone since EnsureInstalled — quarantined
+	}
+	msg := launchErr.Error()
+	if strings.Contains(msg, "Access is denied") || strings.Contains(msg, "cannot be accessed by the system") {
+		return true
+	}
+	return strings.Contains(msg, "without any output")
+}
+
+// healPorts implements the owner order 2026-12-17 ("no other application may
+// ever block this proxy system"): when a FOREIGN process squats one of our
+// ports (our own orphans were swept just before), NeuroRift does not fail —
+// it moves to a free port, persists the choice and regenerates the config,
+// so the system proxy and PAC follow the new port automatically.
+func (m *Manager) healPorts(s settings.Settings) settings.Settings {
+	changed := false
+	if p := healPort("mixed", s.Ports.Mixed, m.Log); p != s.Ports.Mixed {
+		s.Ports.Mixed = p
+		changed = true
+	}
+	if p := healPort("controller", s.Ports.Controller, m.Log); p != s.Ports.Controller {
+		s.Ports.Controller = p
+		changed = true
+	}
+	if p := healPort("speed-test", s.Ports.SpeedTest, m.Log); p != s.Ports.SpeedTest {
+		s.Ports.SpeedTest = p
+		changed = true
+	}
+	if !changed {
+		return s
+	}
+	saved, err := m.Settings.Replace(s)
+	if err != nil {
+		m.Log.Warn("port healing: could not persist the new ports", "err", err)
+		return s
+	}
+	return saved
+}
+
+// healPort returns the port unchanged when it is free on 127.0.0.1, else a
+// fresh free port (unchanged when none could be determined — the core will
+// surface the bind error, which waitHealthy then quotes).
+func healPort(name string, port int, log *slog.Logger) int {
+	if port <= 0 || portBindable(port) {
+		return port
+	}
+	np := freePort()
+	log.Warn("port conflict: another application is using port "+strconv.Itoa(port)+
+		"; switching "+name+" to a free port", "newPort", np)
+	if np <= 0 || np == port || np < 1024 {
+		return port
+	}
+	return np
+}
+
+func portBindable(port int) bool {
+	ln, err := net.Listen("tcp", "127.0.0.1:"+strconv.Itoa(port))
+	if err != nil {
+		return false
+	}
+	_ = ln.Close()
+	return true
+}
+
+func freePort() int {
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		return 0
+	}
+	defer ln.Close()
+	return ln.Addr().(*net.TCPAddr).Port
 }
 
 // Stop halts streams and the core process (wherever it runs).
@@ -331,21 +496,34 @@ func (m *Manager) RefreshGeoData(ctx context.Context) error {
 	return m.Start(ctx)
 }
 
-// waitHealthy polls GET /version until it responds, then confirms the
-// mixed port is actually accepting connections. A controller that answers
-// while the proxy port is dead leaves every browser request timing out —
-// the engine must not be declared healthy until both listen.
+// waitHealthy polls GET /version until it responds, then confirms the mixed
+// port is actually accepting connections. A controller that answers while
+// the proxy port is dead leaves every browser request timing out — the
+// engine must not be declared healthy until both listen.
+//
+// OWNER ORDER 2026-12-17 ("start in ANY SITUATION"): a core that crashed
+// once and is waiting out its supervised backoff (Restarting) is NOT a
+// failure — the wait keeps polling through the restart window; only a host
+// that is neither running nor restarting (crash-loop guard engaged or
+// stopped) fails immediately.
 func (m *Manager) waitHealthy(ctx context.Context, mixedPort int) error {
 	deadline := time.Now().Add(15 * time.Second)
+	restartWarned := false
 	for {
-		if !m.host.Running() {
-			return fmt.Errorf("core exited during startup")
-		}
 		if _, err := m.api.Version(ctx); err == nil {
 			return m.waitMixedPort(ctx, mixedPort)
 		}
+		if !m.host.Running() {
+			if !m.host.Restarting() {
+				return errors.New(m.exitedDetail())
+			}
+			if !restartWarned {
+				m.Log.Warn("core exited during startup; supervised restart pending — waiting for it")
+				restartWarned = true
+			}
+		}
 		if time.Now().After(deadline) {
-			return fmt.Errorf("core API unreachable after 15s")
+			return fmt.Errorf("core API unreachable after 15s — last core output: %s", m.coreTailText())
 		}
 		select {
 		case <-ctx.Done():
@@ -356,7 +534,8 @@ func (m *Manager) waitHealthy(ctx context.Context, mixedPort int) error {
 }
 
 // waitMixedPort gates readiness on the proxy port accepting TCP — the one
-// the system proxy points browsers at.
+// the system proxy points browsers at. Same restart-window tolerance as
+// waitHealthy: a supervised relaunch in flight is waited out, not failed.
 func (m *Manager) waitMixedPort(ctx context.Context, mixedPort int) error {
 	if mixedPort <= 0 {
 		return nil
@@ -369,11 +548,11 @@ func (m *Manager) waitMixedPort(ctx context.Context, mixedPort int) error {
 			_ = conn.Close()
 			return nil
 		}
-		if !m.host.Running() {
-			return fmt.Errorf("core exited during startup")
+		if !m.host.Running() && !m.host.Restarting() {
+			return errors.New(m.exitedDetail())
 		}
 		if time.Now().After(deadline) {
-			return fmt.Errorf("mixed port %d not listening after 5s", mixedPort)
+			return fmt.Errorf("mixed port %d not listening after 5s — last core output: %s", mixedPort, m.coreTailText())
 		}
 		select {
 		case <-ctx.Done():
