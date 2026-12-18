@@ -223,6 +223,22 @@ same subscriptions.
 ## Agent-filed backlog (after the user-requested set, or as small
 companion items when a cycle has capacity left)
 
+- **#175 — auto-group node filtering** (filter/exclude-filter regexes
+  on the generated routing groups; FlClash / CVR parity) — filed
+  2026-12-18 after verifying no `filter`/`exclude-filter` exists anywhere
+  in the tree; schema verified from wiki.metacubex.one/en/config/
+  proxy-groups (filter/exclude-filter apply to `use` provider groups,
+  exclude-type does not — documented limitation); hidden speed-test group
+  stays include-all so Test Center parity (#42) holds; byte-identical
+  output when the filter fields are empty.
+- **#176 — TUN advanced surface** (mips stack, MTU, strict-route,
+  dns-mode, EIN, congestion-controller, route-exclude-address) — filed
+  2026-12-18 after verifying `settings.Tun` is `{Enable, Stack}` only and
+  `tunBlock()` hardcodes auto-route/auto-redirect/dns-hijack; full field
+  list verified from wiki.metacubex.one/en/config/inbound/tun (mips is
+  now the wiki-recommended stack; strict-route adds Windows DNS-leak
+  firewall rules with a VirtualBox caveat → opt-in; congestion-controller
+  is mips-only); byte-identical output when untouched.
 - **#172 — one-click import via URL scheme** (neurorift:// own handler +
   opt-in clash://install-config; Verge Rev / FlClash / v2rayN parity) —
   filed 2026-12-18 after verifying no URL-scheme handling exists anywhere
