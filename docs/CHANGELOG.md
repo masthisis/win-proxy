@@ -1,4 +1,42 @@
 # Changelog
+## v3.0.1 — hotfix: panels can no longer crash-loop the engine + full factory reset
+
+### Fixed: "Parse config error: 'http-opts.headers[User-Agent]' is not a slice" (crash-loop, user report 2026-12-21)
+
+Real-world subscription panels frequently emit transport options with the
+wrong YAML shapes. mihomo strict-parses the config and refuses to start,
+and the supervisor then restart-looped forever (4s → 8s → 16s …).
+
+NeuroRift now repairs the known shape traps **at config generation time**
+(so already-stored profiles heal without re-importing) and **at provider
+file render time**:
+
+- `http-opts.headers[...]` string → list of strings (the reported crash)
+- `http-opts.path`, `h2-opts.host` string → list
+- `ws-opts.headers[...]` list → string (inverse trap, mihomo wants strings there)
+- `httpupgrade-opts.host`, `splithttp-opts.host` list → string
+- `alpn` `"h2,http/1.1"` → `["h2", "http/1.1"]`
+
+Schema-correct values pass through byte-identical (tested).
+
+### Fixed: deterministic config errors no longer restart-loop
+
+A config **parse** error is identical on every attempt — restarting cannot
+heal it. The engine now detects `Parse config error` in the core console
+output and stops immediately with an actionable message instead of
+burning CPU in a restart loop. Transient crashes keep the existing backoff
+supervision.
+
+### Added: Factory Reset (full reset in Settings)
+
+Settings → **Factory reset**: one confirmation click returns the app to a
+clean-install data state — engine stopped, system-proxy lease released,
+every profile, setting, speed history and runtime cache removed, factory
+defaults restored, engine restarted on the clean generated config. The
+mihomo binary, geodata and the TUN service install are deliberately kept.
+Bilingual (English / فارسی).
+
+# Changelog
 
 ## v3.0.0 — the stability release: start in any situation, leave nothing behind
 
