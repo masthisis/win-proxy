@@ -28,6 +28,10 @@ func parseClashDoc(text string) (*clashDoc, error) {
 	if raw, ok := root["proxies"].([]any); ok {
 		for _, item := range raw {
 			if m, ok := item.(map[string]any); ok {
+				// Repair panel shape traps at the metadata layer too;
+				// the stored raw file is normalized at generation time
+				// (internal/engine/configgen.go normalizeProxiesNode).
+				NormalizeProxyMap(m)
 				d.Proxies = append(d.Proxies, m)
 			}
 		}
