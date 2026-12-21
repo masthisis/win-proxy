@@ -67,6 +67,19 @@ export function ExemptUWP() {
 }
 
 /**
+ * FactoryReset returns the app to a clean-install data state (owner order
+ * 2026-12-21): engine stopped, OS proxy lease released, every profile +
+ * setting + speed history + runtime cache removed, factory settings
+ * restored. The mihomo binary and geodata are deliberately kept so the
+ * next start does not re-download them, and the TUN service install is
+ * left untouched (system-level, needs elevation).
+ * @returns {$CancellablePromise<void>}
+ */
+export function FactoryReset() {
+    return $Call.ByID(710225901);
+}
+
+/**
  * GetAutostart reports the autostart registration state.
  * @returns {$CancellablePromise<boolean>}
  */
