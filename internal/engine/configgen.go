@@ -462,6 +462,12 @@ func (g *ConfigGen) generateClash(s settings.Settings, active profile.Summary) (
 	// the country bypass (#131) is spliced before the terminal MATCH.
 	g.spliceOverrideRules(s, rootMap)
 
+	// Repair the shape mismatches real-world panels emit and mihomo
+	// FATALLY rejects (user report 2026-12-21, v3.0.0 crash-loop: a panel
+	// shipped http-opts.headers[User-Agent] as a plain string). Runs on
+	// every generation, so already-stored broken profiles heal in place.
+	normalizeProxiesNode(rootMap)
+
 	out, err := yaml.Marshal(&doc)
 	if err != nil {
 		return "", err
@@ -1134,6 +1140,136 @@ func mapListValue(root *yaml.Node, key string) []*yaml.Node {
 		}
 	}
 	return nil
+}
+
+// --- transport-shape normalization (panel bug-proofing) -------------------
+//
+// Real-world panels emit transport options with the wrong Go types and
+// mihomo refuses the whole config ("Parse config error: ... is not a
+// slice"). The coercions mirror internal/profile/normalize.go and our own
+// parser output; they only reshape provably-wrong values, never drop data.
+// Applies to the inline `proxies` of spliced clash profiles — provider
+// files are normalized where they are written (internal/profile/emit.go).
+
+// normalizeProxiesNode repairs every proxy entry in rootMap["proxies"].
+func normalizeProxiesNode(rootMap *yaml.Node) {
+	for _, p := range mapListValue(rootMap, "proxies") {
+		normalizeProxyNode(p)
+	}
+}
+
+// normalizeProxyNode reshapes one proxy entry in place.
+func normalizeProxyNode(p *yaml.Node) {
+	if p == nil || p.Kind != yaml.MappingNode {
+		return
+	}
+	// alpn: "h2,http/1.1" -> ["h2", "http/1.1"] (any proxy type).
+	if alpn := mapValueNode(p, "alpn"); alpn != nil && alpn.Kind == yaml.ScalarNode && strings.TrimSpace(alpn.Value) != "" {
+		seq := &yaml.Node{Kind: yaml.SequenceNode, Tag: "!!seq"}
+		for _, part := range strings.Split(alpn.Value, ",") {
+			if t := strings.TrimSpace(part); t != "" {
+				seq.Content = append(seq.Content, scalarNode(t))
+			}
+		}
+		*alpn = *seq
+	}
+	net := ""
+	if n := mapValueNode(p, "network"); n != nil && n.Kind == yaml.ScalarNode {
+		net = n.Value
+	}
+	var optsKey string
+	switch net {
+	case "http":
+		optsKey = "http-opts"
+	case "h2", "http2":
+		optsKey = "h2-opts"
+	case "ws":
+		optsKey = "ws-opts"
+	case "httpupgrade":
+		optsKey = "httpupgrade-opts"
+	case "splithttp":
+		optsKey = "splithttp-opts"
+	default:
+		return
+	}
+	opts := mapValueNode(p, optsKey)
+	if opts == nil || opts.Kind != yaml.MappingNode {
+		return
+	}
+	switch net {
+	case "http":
+		coerceScalarToList(opts, "path")
+		if headers := mapValueNode(opts, "headers"); headers != nil && headers.Kind == yaml.MappingNode {
+			coerceHeaderValues(headers, true) // values must be []string
+		}
+	case "h2", "http2":
+		coerceScalarToList(opts, "host")
+	case "ws":
+		if headers := mapValueNode(opts, "headers"); headers != nil && headers.Kind == yaml.MappingNode {
+			coerceHeaderValues(headers, false) // values must be string
+		}
+	case "httpupgrade", "splithttp":
+		if host := mapValueNode(opts, "host"); host != nil && host.Kind == yaml.SequenceNode {
+			if joined := joinScalarSeq(host); joined != "" {
+				*host = *scalarNode(joined)
+			}
+		}
+	}
+}
+
+// mapValueNode returns the value node for key on a mapping node (nil if
+// absent).
+func mapValueNode(root *yaml.Node, key string) *yaml.Node {
+	if root == nil || root.Kind != yaml.MappingNode {
+		return nil
+	}
+	for i := 0; i+1 < len(root.Content); i += 2 {
+		if root.Content[i].Value == key {
+			return root.Content[i+1]
+		}
+	}
+	return nil
+}
+
+// coerceScalarToList wraps a plain string value at m[key] into a
+// one-element sequence (mihomo []string fields).
+func coerceScalarToList(m *yaml.Node, key string) {
+	v := mapValueNode(m, key)
+	if v == nil || v.Kind != yaml.ScalarNode || v.Value == "" {
+		return
+	}
+	seq := &yaml.Node{Kind: yaml.SequenceNode, Tag: "!!seq", Content: []*yaml.Node{scalarNode(v.Value)}}
+	*v = *seq
+}
+
+// coerceHeaderValues fixes every header value inside a headers mapping.
+// toSlice=true: string -> ["..."] (http-opts/h2-opts, mihomo []string).
+// toSlice=false: ["a","b"] -> "a, b" (ws-opts, mihomo string).
+func coerceHeaderValues(headers *yaml.Node, toSlice bool) {
+	for i := 1; i < len(headers.Content); i += 2 {
+		v := headers.Content[i]
+		switch {
+		case toSlice && v.Kind == yaml.ScalarNode && v.Value != "":
+			headers.Content[i] = &yaml.Node{Kind: yaml.SequenceNode, Tag: "!!seq",
+				Content: []*yaml.Node{scalarNode(v.Value)}}
+		case !toSlice && v.Kind == yaml.SequenceNode:
+			if joined := joinScalarSeq(v); joined != "" {
+				headers.Content[i] = scalarNode(joined)
+			}
+		}
+	}
+}
+
+// joinScalarSeq joins a sequence of scalar nodes into one comma-separated
+// string ("" when nothing usable).
+func joinScalarSeq(seq *yaml.Node) string {
+	parts := make([]string, 0, len(seq.Content))
+	for _, item := range seq.Content {
+		if item.Kind == yaml.ScalarNode && strings.TrimSpace(item.Value) != "" {
+			parts = append(parts, item.Value)
+		}
+	}
+	return strings.Join(parts, ", ")
 }
 
 // mapMapValue reads a mapping-valued key from a mapping node (nil when the

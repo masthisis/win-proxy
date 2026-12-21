@@ -5,6 +5,7 @@ import (
 	"os"
 
 	"github.com/neurorift/neurorift/internal/fsutil"
+	"github.com/neurorift/neurorift/internal/yamlx"
 	"gopkg.in/yaml.v3"
 )
 
@@ -43,7 +44,15 @@ func RenderProviderYAML(nodes []Node) ([]byte, error) {
 	}
 	proxies := make([]any, 0, len(nodes))
 	for _, n := range nodes {
-		proxies = append(proxies, normalizeXHTTPAny(NodeToAny(n)))
+		v := normalizeXHTTPAny(NodeToAny(n))
+		// Repair panel shape traps (e.g. http-opts.headers values that
+		// must be string slices) before they reach the core.
+		if o, ok := v.(*yamlx.OMap); ok {
+			NormalizeProxyOMap(o)
+		} else if m, ok := v.(map[string]any); ok {
+			NormalizeProxyMap(m)
+		}
+		proxies = append(proxies, v)
 	}
 	out, err := yaml.Marshal(&ProviderFile{Proxies: proxies})
 	if err != nil {
