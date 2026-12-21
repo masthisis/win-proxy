@@ -85,3 +85,9 @@ func (m *Manager) Replace(next Settings) (Settings, error) {
 	m.bus.Emit(nr.EventSettingsChanged, nil)
 	return next, nil
 }
+
+// ResetToDefaults restores the factory settings document (factory reset
+// support). Validates, persists and emits settings:changed like Replace.
+func (m *Manager) ResetToDefaults() (Settings, error) {
+	return m.Replace(Default())
+}

@@ -6,6 +6,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
+	"path/filepath"
 	"strings"
 
 	"github.com/neurorift/neurorift/internal/appmeta"
@@ -519,4 +521,43 @@ func (s *AppService) PortableImportLegacy() (PortableInfo, error) {
 	s.c.Log.Info("portable import completed — restart required to load imported state",
 		"dataDir", s.c.Paths.Root, "from", info.LegacyDir)
 	return s.PortableInfo(), nil
+}
+
+// FactoryReset returns the app to a clean-install data state (owner order
+// 2026-12-21): engine stopped, OS proxy lease released, every profile +
+// setting + speed history + runtime cache removed, factory settings
+// restored. The mihomo binary and geodata are deliberately kept so the
+// next start does not re-download them, and the TUN service install is
+// left untouched (system-level, needs elevation).
+func (s *SysService) FactoryReset() error {
+	// 1) stop supervision so nothing rewrites files mid-reset.
+	if err := s.c.Engine.Stop(); err != nil {
+		s.c.Log.Warn("factory reset: engine stop failed", "err", err)
+	}
+	// 2) release the OS proxy lease (restores the pre-lease state).
+	if st, err := platform.GetSystemProxy(); err == nil && st.Enabled {
+		_ = platform.SetSystemProxy(false, "", "")
+	}
+	// 3) delete user data + runtime state.
+	p := s.c.Paths
+	for _, path := range []string{p.Settings, p.Profiles, p.SpeedHistory} {
+		_ = os.Remove(path)
+	}
+	for _, dir := range []string{p.ProvidersDir, p.ClashDir} {
+		_ = os.RemoveAll(dir)
+		_ = os.MkdirAll(dir, 0o755)
+	}
+	_ = os.Remove(p.CoreConfigPath())
+	_ = os.Remove(filepath.Join(p.CoreDir, "cache.db"))
+	// 4) factory settings (persisted + settings:changed emitted).
+	if _, err := s.c.Settings.ResetToDefaults(); err != nil {
+		return fmt.Errorf("reset settings: %w", err)
+	}
+	// 5) clear the profile registry and reapply: with no active profile
+	//    the engine generates the settings-only config.
+	if err := s.c.Profiles.Reset(context.Background()); err != nil {
+		return fmt.Errorf("reset profiles: %w", err)
+	}
+	s.c.Log.Info("factory reset complete")
+	return nil
 }

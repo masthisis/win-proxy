@@ -683,6 +683,29 @@ async function openFolder(which: "config" | "core" | "logs"): Promise<void> {
   }
 }
 
+// ---- factory reset (owner order 2026-12-21) ----
+const resetting = ref(false);
+async function factoryReset(): Promise<void> {
+  const ok = await askConfirm({
+    title: t("settings.resetConfirmTitle"),
+    body: t("settings.resetConfirmBody"),
+    confirmLabel: t("settings.resetConfirmBtn"),
+    danger: true,
+  });
+  if (!ok) return;
+  resetting.value = true;
+  try {
+    await Sys.FactoryReset();
+    toast.success(t("settings.resetDone"));
+    // Every store/section state is stale after the wipe; a full reload
+    // re-reads settings, profiles and engine status from the services.
+    setTimeout(() => window.location.reload(), 600);
+  } catch (e) {
+    toast.error(errMsg(e));
+    resetting.value = false;
+  }
+}
+
 /* ---------------------------------------------------------------- */
 /* routing overrides (#50 / #10)                                      */
 /* ---------------------------------------------------------------- */
@@ -2036,6 +2059,21 @@ async function setUiLayout(layout: LayoutMode): Promise<void> {
           <button class="btn" @click="openFolder('logs')">
             <IconFolder :size="14" />
             {{ t("settings.openLogs") }}
+          </button>
+        </div>
+      </div>
+
+      <!-- factory reset (owner order 2026-12-21) -->
+      <div class="panel" data-testid="factory-reset-panel">
+        <div class="row" style="align-items: flex-start">
+          <div style="flex: 1; min-width: 0">
+            <div class="label">{{ t("settings.resetTitle") }}</div>
+            <div class="small dim" style="margin-top: 4px">{{ t("settings.resetDesc") }}</div>
+          </div>
+          <button class="btn sm danger" :disabled="resetting" @click="factoryReset()">
+            <IconTrash :size="13" />
+            <span v-if="resetting" class="spinner" style="width: 11px; height: 11px" />
+            {{ t("settings.resetBtn") }}
           </button>
         </div>
       </div>
