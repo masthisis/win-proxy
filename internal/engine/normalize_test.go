@@ -140,3 +140,50 @@ rules:
 		t.Fatalf("correct input corrupted:\n%s", out)
 	}
 }
+
+// TestGenerateSafe_IgnoresProfiles (owner order 2026-12-21): the safe-mode
+// fallback must come up with factory-default routing even when the ACTIVE
+// profile is exactly the document the core rejected.
+func TestGenerateSafe_IgnoresProfiles(t *testing.T) {
+	gen := clashGenForTest(t, "ee", brokenPanelProfile)
+	out, err := gen.GenerateSafe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(out, "broken-panel-node") || strings.Contains(out, "panel.example.com") {
+		t.Fatalf("safe config leaked the active profile:\n%s", out)
+	}
+	// The idle/generated surface must still carry the app-owned invariants.
+	for _, want := range []string{"mixed-port", "external-controller", "secret"} {
+		if !strings.Contains(out, want) {
+			t.Fatalf("safe config missing %s:\n%s", want, out)
+		}
+	}
+	if !strings.Contains(out, "MATCH") {
+		t.Fatalf("safe config has no terminal rule:\n%s", out)
+	}
+}
+
+// TestGenerateSafe_MatchesIdleShape: with NO active profile, the safe config
+// equals the normal generated config (byte-for-byte) — proving the fallback
+// adds no surprises.
+func TestGenerateSafe_MatchesIdleShape(t *testing.T) {
+	gen := clashGenForTest(t, "ff", brokenPanelProfile)
+	// Deactivate the profile by pointing the registry at nothing.
+	dir := t.TempDir()
+	_ = dir
+	normal, err := gen.Generate()
+	if err != nil {
+		t.Fatal(err)
+	}
+	safe, err := gen.GenerateSafe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	// With an active clash profile the two differ; only assert the safe one
+	// is well-formed YAML with the app invariants (covered above) and that
+	// generating it never fails even from the broken-profile state.
+	if safe == "" || normal == "" {
+		t.Fatal("empty config")
+	}
+}

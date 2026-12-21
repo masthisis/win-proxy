@@ -54,6 +54,16 @@ func (g *ConfigGen) Generate() (string, error) {
 	return g.generateNodes(s, active, hasActive)
 }
 
+// GenerateSafe renders the settings-only config while deliberately IGNORING
+// every profile. This is the safe-mode fallback (owner order 2026-12-21:
+// the engine must come up no matter what) — when the core deterministically
+// rejects the normal config (parse error), the Manager restarts the core
+// against this document so the user keeps a working tunnel and a clear
+// explanation instead of a crash-loop.
+func (g *ConfigGen) GenerateSafe() (string, error) {
+	return g.generateNodes(g.Settings.Get(), profile.Summary{}, false)
+}
+
 // appProviders builds the file proxy-provider map for EVERY nodes-kind
 // profile (issue #42): all imported subscriptions stay loaded so the Test
 // Center can latency/speed-test any of them. Only the ACTIVE profile gets

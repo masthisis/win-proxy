@@ -99,6 +99,11 @@ type Manager struct {
 	coreTail   []string
 	// applyMu serializes config (re)applications.
 	applyMu sync.Mutex
+	// safeMode marks the engine running on the settings-only fallback config
+	// after the core deterministically rejected the normal one (owner order
+	// 2026-12-21). Cleared by Start() so the next explicit start retries the
+	// real config (which generation-time normalization may now repair).
+	safeMode bool
 	// onReady callbacks fire once the API answers (failover watchdog hook).
 	onReady []func(ctx context.Context)
 }
@@ -124,6 +129,10 @@ func NewManager(s *settings.Manager, p *profile.Manager, b *bus.Bus, coreDir str
 	m.Runner.OnCrashLoop(func(detail string) {
 		b.Emit(nr.EventCoreCrashLoop, detail)
 	})
+	// Owner order 2026-12-21: a deterministic config parse error must never
+	// leave the user without a tunnel — fall back to the settings-only
+	// safe-mode config and come up running.
+	m.Runner.OnConfigFatal(m.enterSafeMode)
 	m.host = m.Runner // local until Start() picks (service mode for TUN)
 	m.Gen = &ConfigGen{Settings: s, Profiles: p}
 	m.state = nr.CoreStopped
@@ -254,6 +263,12 @@ func (m *Manager) Start(ctx context.Context) error {
 	if m.host.Running() {
 		return nil
 	}
+	// A fresh explicit start retries the real config: generation-time
+	// normalization (profile.NormalizeStrictSlices / NormalizeXHTTPSeq) may
+	// have repaired whatever the core rejected before.
+	m.mu.Lock()
+	m.safeMode = false
+	m.mu.Unlock()
 	m.setState(nr.CoreStarting, "ensuring core binary")
 
 	binary, err := m.Core.EnsureInstalled(ctx, m.Settings.Get().Core.Channel)
@@ -632,6 +647,75 @@ func (m *Manager) ApplyFromProfiles(ctx context.Context, reason string) error {
 	m.Bus.Emit(nr.EventGroupsRefresh, reason)
 	m.setState(m.state, m.detail)
 	return nil
+}
+
+// enterSafeMode is the deterministic-failure escape hatch (owner order
+// 2026-12-21: "the engine must come up in any situation"). The runner fires
+// it when the core exits with a config PARSE error. First hit: write the
+// settings-only safe config and relaunch — the user keeps a working tunnel
+// plus a clear explanation instead of a crash-loop. If even the safe config
+// is rejected (regeneration bug — should be impossible), escalate to the
+// crash-loop pipeline instead of looping.
+func (m *Manager) enterSafeMode(lastOutput string) {
+	m.applyMu.Lock()
+	defer m.applyMu.Unlock()
+
+	m.mu.Lock()
+	already := m.safeMode
+	m.safeMode = true
+	m.mu.Unlock()
+	if already {
+		detail := "safe-mode config was also rejected by the core — giving up. " +
+			"Use Settings → Full reset, then report this. Last core output: " + lastOutput
+		m.Log.Error("safe mode failed", "output", lastOutput)
+		m.setState(nr.CoreFailed, detail)
+		m.Bus.Emit(nr.EventCoreCrashLoop, detail)
+		return
+	}
+
+	m.Log.Warn("core rejected the config — entering safe mode", "output", lastOutput)
+	s := m.Settings.Get()
+	binary, err := m.Core.EnsureInstalled(context.Background(), s.Core.Channel)
+	if err != nil {
+		m.setState(nr.CoreFailed, "safe mode: core binary unavailable: "+err.Error())
+		return
+	}
+	text, err := m.Gen.GenerateSafe()
+	if err != nil {
+		m.setState(nr.CoreFailed, "safe mode: config generation failed: "+err.Error())
+		return
+	}
+	if err := writeConfigFile(configPathFor(m.Core.CoreDir), text); err != nil {
+		m.setState(nr.CoreFailed, "safe mode: config write failed: "+err.Error())
+		return
+	}
+	safePaths := "SAFE_PATHS=" + filepath.Dir(m.Core.CoreDir)
+	if err := m.host.Start(binary, m.Core.CoreDir, configPathFor(m.Core.CoreDir), safePaths); err != nil {
+		m.setState(nr.CoreFailed, "safe mode: core start failed: "+err.Error())
+		return
+	}
+	m.mu.Lock()
+	m.api = NewAPI(s.Ports.Controller, s.ControllerSecret)
+	m.apiPort = s.Ports.Controller
+	m.mu.Unlock()
+	m.Bus.Emit(nr.EventEngineSafeMode, lastOutput)
+	m.setState(nr.CoreStarting, "safe mode: starting with factory-default routing")
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	if err := m.waitHealthy(ctx, s.Ports.Mixed); err != nil {
+		m.setState(nr.CoreFailed, "safe mode: core did not become healthy: "+err.Error())
+		return
+	}
+	if ver, err := m.api.Version(ctx); err == nil {
+		m.mu.Lock()
+		m.version = ver
+		m.mu.Unlock()
+	}
+	detail := "SAFE MODE: the active profile was rejected by the core (parse error) — " +
+		"running with factory-default routing. Fix or remove the profile, then restart the engine. Core error: " + lastOutput
+	m.afterHealthyStart(ctx)
+	m.setState(nr.CoreRunning, detail)
+	m.Log.Warn("engine running in safe mode", "output", lastOutput)
 }
 
 // ReapplyForSettings is called when settings changed.

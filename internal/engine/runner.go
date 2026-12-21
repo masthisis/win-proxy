@@ -24,11 +24,16 @@ import (
 //     (1s, 2s, 4s ... capped at 30s). More than 5 restarts within 2 minutes
 //     trip the crash-loop guard: the runner gives up and reports via the
 //     console line "[neurorift] crash-loop guard engaged".
+//   - A DETERMINISTIC config parse failure never restarts: the config on
+//     disk is identical every attempt. Instead the onConfigFatal hook lets
+//     the Manager fall back to the safe-mode config (owner order
+//     2026-12-21); without the hook the runner gives up immediately.
 //   - Stop performs a graceful attempt (SIGTERM) then a hard kill after
 //     3 seconds. Stop is idempotent and waits for the process to be reaped.
 type Runner struct {
-	logLine     func(line string)
-	onCrashLoop func(string) // optional; fires when the guard trips (#36)
+	logLine       func(line string)
+	onCrashLoop   func(string) // optional; fires when the guard trips (#36)
+	onConfigFatal func(string) // optional; fires on deterministic parse errors (safe mode)
 
 	mu       sync.Mutex
 	cmd      *exec.Cmd
@@ -69,6 +74,13 @@ func NewRunner(logLine func(string)) *Runner {
 // (issue #36: the Manager turns this into the core:crashloop bus event so
 // the problem-reporting pipeline can file an issue).
 func (r *Runner) OnCrashLoop(f func(string)) { r.onCrashLoop = f }
+
+// OnConfigFatal registers the callback fired when the core exits with a
+// deterministic config parse error. The Manager uses it to write the
+// settings-only safe-mode config and relaunch (owner order 2026-12-21:
+// "the engine must come up in any situation"). When unset, the runner
+// gives up immediately instead of crash-looping.
+func (r *Runner) OnConfigFatal(f func(string)) { r.onConfigFatal = f }
 
 // Running reports whether a supervised process is alive.
 func (r *Runner) Running() bool {
@@ -178,10 +190,17 @@ func (r *Runner) Start(binary, coreDir, configPath string, extraEnv ...string) e
 		// Deterministic-failure guard (user report 2026-12-21): a
 		// config PARSE error cannot heal by restarting — the config
 		// on disk is identical every attempt, so the old 4s/8s/16s
-		// crash-loop just burns CPU and spams the log. Give up at
-		// once with an actionable message; generation-time shape
-		// normalization (configgen) repairs the known causes first.
+		// crash-loop just burns CPU and spams the log. Two escapes:
+		// (1) with onConfigFatal the Manager writes the safe-mode
+		// config and relaunches (owner order 2026-12-21: the engine
+		// must come up in any situation); (2) without the hook the
+		// runner gives up at once with an actionable message.
 		if waitErr != nil && parseConfigFatal(r.recentLines()) {
+			if fatal := r.onConfigFatal; fatal != nil {
+				r.logLine("[neurorift] core rejected the config (parse error) — falling back to the safe-mode config")
+				go fatal(strings.Join(r.recentLines(), " | "))
+				return
+			}
 			r.mu.Lock()
 			r.gaveUp = true
 			r.mu.Unlock()
