@@ -36,6 +36,18 @@ defaults restored, engine restarted on the clean generated config. The
 mihomo binary, geodata and the TUN service install are deliberately kept.
 Bilingual (English / فارسی).
 
+### Added: safe mode — the engine comes up even when a config is rejected
+
+Owner order 2026-12-21: "any possible problem … should not ever in any
+situation break the work of this application." When the core rejects the
+config despite all generation-time repairs (a shape we do not know yet, a
+future core schema change, a hand-edited file), the engine no longer gives
+up: it regenerates the **settings-only safe config** (factory-default
+routing, no profile content), relaunches the core against it and announces
+`SAFE MODE` in the engine status with the core's own error, so the user
+keeps a working tunnel and a precise explanation. An explicit engine start
+always retries the real config first (normalization may have healed it).
+
 # Changelog
 
 ## v3.0.0 — the stability release: start in any situation, leave nothing behind

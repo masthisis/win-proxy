@@ -39,7 +39,13 @@ const (
 	EventSettingsChanged = "settings:changed" // payload: nil (re-fetch via API)
 	EventAppUpdate       = "app:update"       // payload: selfupdate.Status
 	EventCoreCrashLoop   = "core:crashloop"   // payload: string detail (#36)
-	EventReportsChanged  = "reports:changed"  // payload: nil — pending set changed (#36)
+	// EventEngineSafeMode fires when the core deterministically rejected the
+	// normal config (parse error) and the engine fell back to the
+	// settings-only safe-mode config (owner order 2026-12-21: the tunnel
+	// must come up no matter what). Payload: string — the core's last
+	// console lines (the parse error).
+	EventEngineSafeMode = "core:safemode"   // payload: string detail
+	EventReportsChanged = "reports:changed" // payload: nil — pending set changed (#36)
 	// EventProxyGuard fires whenever the system-proxy guard acted:
 	// re-applied after tampering, kill-switch, or applied-on-start.
 	EventProxyGuard = "proxyguard:event" // payload: proxyguard.Status (#47)
