@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/exec"
 	"runtime"
+	"strings"
 	"sync"
 	"syscall"
 	"time"
@@ -35,6 +36,9 @@ type Runner struct {
 	running  bool
 	stopping bool
 	starts   []time.Time
+	// recent is a small ring of the last console lines, used by the
+	// deterministic-failure guard below.
+	recent []string
 	// restarting marks the window between an unexpected exit and the
 	// supervised relaunch (backoff sleep). The health wait uses it to tell
 	// "died, restart pending" (keep waiting — owner order 2026-12-17:
@@ -134,6 +138,7 @@ func (r *Runner) Start(binary, coreDir, configPath string, extraEnv ...string) e
 	r.done = done
 	r.running = true
 	r.stopping = false
+	r.recent = nil // fresh process, fresh console lines
 	r.jobRelease = jobRelease
 	r.restart.binary, r.restart.coreDir, r.restart.configPath = binary, coreDir, configPath
 	r.restartEnv = extraEnv
@@ -144,7 +149,14 @@ func (r *Runner) Start(binary, coreDir, configPath string, extraEnv ...string) e
 		sc := bufio.NewScanner(stdout)
 		sc.Buffer(make([]byte, 0, 64*1024), 256*1024)
 		for sc.Scan() {
-			r.logLine(sc.Text())
+			line := sc.Text()
+			r.mu.Lock()
+			r.recent = append(r.recent, line)
+			if len(r.recent) > 8 {
+				r.recent = r.recent[len(r.recent)-8:]
+			}
+			r.mu.Unlock()
+			r.logLine(line)
 		}
 	}()
 
@@ -161,6 +173,23 @@ func (r *Runner) Start(binary, coreDir, configPath string, extraEnv ...string) e
 		close(done)
 
 		if wasStopping {
+			return
+		}
+		// Deterministic-failure guard (user report 2026-12-21): a
+		// config PARSE error cannot heal by restarting — the config
+		// on disk is identical every attempt, so the old 4s/8s/16s
+		// crash-loop just burns CPU and spams the log. Give up at
+		// once with an actionable message; generation-time shape
+		// normalization (configgen) repairs the known causes first.
+		if waitErr != nil && parseConfigFatal(r.recentLines()) {
+			r.mu.Lock()
+			r.gaveUp = true
+			r.mu.Unlock()
+			r.logLine("[neurorift] core config error is deterministic — not restarting. " +
+				"Check the log above for the failing line; Settings → Full reset restores defaults.")
+			if r.onCrashLoop != nil {
+				go r.onCrashLoop(fmt.Sprintf("mihomo core rejected the config (deterministic parse error); last exit: %v", waitErr))
+			}
 			return
 		}
 		backoff, starts, giveUp := r.crashBackoff()
@@ -289,4 +318,24 @@ func min(a, b int) int {
 		return a
 	}
 	return b
+}
+
+// recentLines snapshots the console ring.
+func (r *Runner) recentLines() []string {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return append([]string(nil), r.recent...)
+}
+
+// parseConfigFatal reports whether the recent console lines contain a
+// deterministic config parse failure. mihomo logs e.g.:
+//
+//	level=fatal msg="Parse config error: proxy 1: ... is not a slice"
+func parseConfigFatal(lines []string) bool {
+	for _, l := range lines {
+		if strings.Contains(l, "Parse config error") {
+			return true
+		}
+	}
+	return false
 }
