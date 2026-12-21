@@ -6,47 +6,47 @@ package engine
 // be healed for ALREADY-STORED profiles, i.e. at generation time.
 
 import (
-        "encoding/json"
-        "os"
-        "path/filepath"
-        "strings"
-        "testing"
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
 
-        "github.com/neurorift/neurorift/internal/bus"
-        "github.com/neurorift/neurorift/internal/profile"
-        "github.com/neurorift/neurorift/internal/settings"
+	"github.com/neurorift/neurorift/internal/bus"
+	"github.com/neurorift/neurorift/internal/profile"
+	"github.com/neurorift/neurorift/internal/settings"
 )
 
 // clashGenForTest builds a ConfigGen whose active profile is a clash-kind
 // profile with the given raw YAML, mirroring newGenForTest wiring.
 func clashGenForTest(t *testing.T, id string, clashYAML string) *ConfigGen {
-        t.Helper()
-        dir := t.TempDir()
-        providers := filepath.Join(dir, "providers")
-        clashDir := filepath.Join(dir, "clash")
-        for _, d := range []string{providers, clashDir} {
-                if err := os.MkdirAll(d, 0o755); err != nil {
-                        t.Fatal(err)
-                }
-        }
-        regPath := filepath.Join(dir, "profiles.json")
-        settingsPath := filepath.Join(dir, "settings.json")
-        log := testLogger()
-        b := bus.New(log)
-        set := settings.NewManager(settingsPath, b, log)
-        if err := os.WriteFile(filepath.Join(clashDir, id+".yaml"), []byte(clashYAML), 0o644); err != nil {
-                t.Fatal(err)
-        }
-        reg := profile.Registry{Profiles: []profile.Profile{{ID: id, Name: "Panel Sub", Kind: profile.KindClash}}, ActiveID: id}
-        data, err := json.Marshal(reg)
-        if err != nil {
-                t.Fatal(err)
-        }
-        if err := os.WriteFile(regPath, data, 0o644); err != nil {
-                t.Fatal(err)
-        }
-        profs := profile.NewManager(regPath, providers, clashDir, b, set, log)
-        return &ConfigGen{Settings: set, Profiles: profs}
+	t.Helper()
+	dir := t.TempDir()
+	providers := filepath.Join(dir, "providers")
+	clashDir := filepath.Join(dir, "clash")
+	for _, d := range []string{providers, clashDir} {
+		if err := os.MkdirAll(d, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	regPath := filepath.Join(dir, "profiles.json")
+	settingsPath := filepath.Join(dir, "settings.json")
+	log := testLogger()
+	b := bus.New(log)
+	set := settings.NewManager(settingsPath, b, log)
+	if err := os.WriteFile(filepath.Join(clashDir, id+".yaml"), []byte(clashYAML), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	reg := profile.Registry{Profiles: []profile.Profile{{ID: id, Name: "Panel Sub", Kind: profile.KindClash}}, ActiveID: id}
+	data, err := json.Marshal(reg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(regPath, data, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	profs := profile.NewManager(regPath, providers, clashDir, b, set, log)
+	return &ConfigGen{Settings: set, Profiles: profs}
 }
 
 // The exact production failure, as a clash profile YAML.
@@ -77,39 +77,39 @@ rules:
 `
 
 func TestGenerateClash_NormalizesPanelShapeTraps(t *testing.T) {
-        gen := clashGenForTest(t, "cc", brokenPanelProfile)
-        out, err := gen.Generate()
-        if err != nil {
-                t.Fatal(err)
-        }
-        // The crashing line must now be a slice under any YAML layout
-        // (block sequence or flow list).
-        if strings.Contains(out, "User-Agent: Mozilla/5.0") {
-                t.Fatalf("User-Agent still a scalar — core would fatal:\n%s", out)
-        }
-        if !strings.Contains(out, "User-Agent:") ||
-                !(strings.Contains(out, "- Mozilla/5.0") || strings.Contains(out, "[Mozilla/5.0]")) {
-                t.Fatalf("User-Agent not emitted as a list:\n%s", out)
-        }
-        // Connection header string -> slice.
-        if strings.Contains(out, "Connection: keep-alive") && !strings.Contains(out, "- keep-alive") {
-                t.Fatalf("Connection header not coerced:\n%s", out)
-        }
-        // alpn string -> list.
-        if strings.Contains(out, "alpn: h2,http/1.1") {
-                t.Fatalf("alpn still a comma string:\n%s", out)
-        }
-        if !strings.Contains(out, "- h2") || !strings.Contains(out, "- http/1.1") {
-                t.Fatalf("alpn not emitted as a list:\n%s", out)
-        }
-        // The untouched sibling node survives.
-        if !strings.Contains(out, "good-node") {
-                t.Fatalf("good node lost during normalization:\n%s", out)
-        }
+	gen := clashGenForTest(t, "cc", brokenPanelProfile)
+	out, err := gen.Generate()
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The crashing line must now be a slice under any YAML layout
+	// (block sequence or flow list).
+	if strings.Contains(out, "User-Agent: Mozilla/5.0") {
+		t.Fatalf("User-Agent still a scalar — core would fatal:\n%s", out)
+	}
+	if !strings.Contains(out, "User-Agent:") ||
+		!(strings.Contains(out, "- Mozilla/5.0") || strings.Contains(out, "[Mozilla/5.0]")) {
+		t.Fatalf("User-Agent not emitted as a list:\n%s", out)
+	}
+	// Connection header string -> slice.
+	if strings.Contains(out, "Connection: keep-alive") && !strings.Contains(out, "- keep-alive") {
+		t.Fatalf("Connection header not coerced:\n%s", out)
+	}
+	// alpn string -> list.
+	if strings.Contains(out, "alpn: h2,http/1.1") {
+		t.Fatalf("alpn still a comma string:\n%s", out)
+	}
+	if !strings.Contains(out, "- h2") || !strings.Contains(out, "- http/1.1") {
+		t.Fatalf("alpn not emitted as a list:\n%s", out)
+	}
+	// The untouched sibling node survives.
+	if !strings.Contains(out, "good-node") {
+		t.Fatalf("good node lost during normalization:\n%s", out)
+	}
 }
 
 func TestGenerateClash_ProperShapesStayLists(t *testing.T) {
-        good := `proxies:
+	good := `proxies:
   - name: proper
     type: vmess
     server: panel.example.com
@@ -128,15 +128,15 @@ func TestGenerateClash_ProperShapesStayLists(t *testing.T) {
 rules:
   - MATCH,DIRECT
 `
-        gen := clashGenForTest(t, "dd", good)
-        out, err := gen.Generate()
-        if err != nil {
-                t.Fatal(err)
-        }
-        if !strings.Contains(out, "- /hls") || !(strings.Contains(out, `- "Mozilla/5.0`) || strings.Contains(out, "[Mozilla/5.0]")) {
-                t.Fatalf("already-correct shapes were reformatted:\n%s", out)
-        }
-        if strings.Contains(out, "path: /hls") || strings.Contains(out, "User-Agent: Mozilla") {
-                t.Fatalf("correct input corrupted:\n%s", out)
-        }
+	gen := clashGenForTest(t, "dd", good)
+	out, err := gen.Generate()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(out, "- /hls") || !(strings.Contains(out, `- "Mozilla/5.0`) || strings.Contains(out, "[Mozilla/5.0]")) {
+		t.Fatalf("already-correct shapes were reformatted:\n%s", out)
+	}
+	if strings.Contains(out, "path: /hls") || strings.Contains(out, "User-Agent: Mozilla") {
+		t.Fatalf("correct input corrupted:\n%s", out)
+	}
 }
