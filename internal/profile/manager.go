@@ -49,6 +49,8 @@ type Manager struct {
 	apply    ApplyFunc
 	now      func() time.Time
 
+	lanMu sync.Mutex // serializes UpsertLAN (lan.go)
+
 	mu       sync.Mutex
 	reg      Registry
 	updating map[string]bool
@@ -598,7 +600,7 @@ func (m *Manager) Update(ctx context.Context, id string) (*Summary, error) {
 
 	var dec *DecodeResult
 	switch {
-	case p.Source == "clipboard":
+	case isStatic(p.Source):
 		// Static content: nothing to refresh from the network.
 		m.progress(id, PhaseDone, "static profile")
 		return &p, nil
@@ -699,7 +701,7 @@ func (m *Manager) UpdateAll(ctx context.Context) (*UpdateSummary, error) {
 	var mu sync.Mutex
 	var wg sync.WaitGroup
 	for _, p := range profiles {
-		if p.Source == "clipboard" {
+		if isStatic(p.Source) {
 			summary.Skipped++
 			continue
 		}

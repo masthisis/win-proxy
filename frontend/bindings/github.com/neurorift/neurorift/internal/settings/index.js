@@ -5,6 +5,7 @@
 export {
     Core,
     DNS,
+    Discovery,
     Failover,
     Geo,
     KCP,

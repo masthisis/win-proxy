@@ -1,4 +1,23 @@
 # Changelog
+## v3.1.0 — finds proxies on your network
+
+### Added: LAN proxy discovery (#181)
+
+Running v2rayNG, NekoBox, Hiddify or another proxy app on your phone? Join
+its hotspot (or the same Wi-Fi) and NeuroRift finds the proxy and offers
+**Add and connect**. No more typing IP addresses and ports.
+
+- Turn on LAN sharing in the phone app first (v2rayNG: "Allow connections
+  from the LAN"). It is off by default.
+- Finds SOCKS5, HTTP and mixed proxies, including custom ports from 1024 to
+  20000 on the hotspot device. Other devices are checked on common ports.
+- Suggests a proxy only after a real request worked through it, or when it
+  asks for a password.
+- Found proxies share one "LAN proxies" profile (newest five).
+- Profiles → **Scan network** scans on demand. Settings has a switch to turn
+  automatic scanning off.
+- HTTP-only proxies carry TCP only and are marked that way.
+
 ## v3.0.1 — hotfix: panels can no longer crash-loop the engine + full factory reset
 
 ### Fixed: "Parse config error: 'http-opts.headers[User-Agent]' is not a slice" (crash-loop, user report 2026-12-21)

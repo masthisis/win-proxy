@@ -1033,6 +1033,20 @@ async function setUiLayout(layout: LayoutMode): Promise<void> {
           </label>
         </div>
 
+        <!-- LAN proxy discovery (#181); stored inverted, see settings.go -->
+        <div style="margin-top: 12px; padding-top: 10px; border-top: 1px solid var(--border)">
+          <label class="checkbox">
+            <input
+              type="checkbox"
+              :checked="!form.discovery.disabled"
+              @change="form.discovery.disabled = !($event.target as HTMLInputElement).checked"
+            />
+            <span class="box" />
+            <span>{{ t("discovery.setting") }}</span>
+          </label>
+          <p class="hint" style="margin: 8px 0 0">{{ t("discovery.settingDesc") }}</p>
+        </div>
+
         <!-- system proxy guard (#47) -->
         <div style="margin-top: 12px; padding-top: 10px; border-top: 1px solid var(--border)">
           <div class="form-grid">

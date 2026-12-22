@@ -168,3 +168,24 @@ func toJSON(v any) string {
 	}
 	return string(b)
 }
+
+// TestDiscoveryDefaultsOnAndStaysOff (issue #181): documents from older
+// versions get LAN discovery, and switching it off survives a restart.
+func TestDiscoveryDefaultsOnAndStaysOff(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "settings.json")
+	if err := os.WriteFile(path, []byte(`{"language":"en"}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	m := NewManager(path, bus.New(nil), nil)
+	s := m.Get()
+	if s.Discovery.Disabled {
+		t.Fatal("must be on for existing installs")
+	}
+	s.Discovery.Disabled = true
+	if _, err := m.Replace(s); err != nil {
+		t.Fatal(err)
+	}
+	if !NewManager(path, bus.New(nil), nil).Get().Discovery.Disabled {
+		t.Fatal("off was lost on restart")
+	}
+}

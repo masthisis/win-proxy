@@ -341,6 +341,14 @@ type Reporting struct {
 	GithubToken string `json:"githubToken"`
 }
 
+// Discovery configures the search for proxies on the local network (#181).
+type Discovery struct {
+	// Disabled turns automatic scanning off. The flag is inverted on
+	// purpose: documents written before #181 load as "on", and a saved
+	// "off" can never be mistaken for a missing block.
+	Disabled bool `json:"disabled"`
+}
+
 // WindowGeometry persists the main window geometry (issue #44). Written by
 // the debounced window hooks in main.go; read once at startup to restore
 // size, position and maximised state. `Set` distinguishes "never persisted"
@@ -411,6 +419,7 @@ type Settings struct {
 	UI         UI             `json:"ui"`
 	ProxyGuard ProxyGuard     `json:"proxyGuard"`
 	Updates    Updates        `json:"updates"`
+	Discovery  Discovery      `json:"discovery"` // LAN proxy discovery (#181)
 	Reporting  Reporting      `json:"reporting"`
 	Window     WindowGeometry `json:"window"` // main-window geometry (#44)
 	// ControllerSecret authenticates the local mihomo API (auto-generated).

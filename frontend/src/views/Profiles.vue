@@ -2,6 +2,7 @@
 /** Profiles: add (URL/clipboard/file), manage, update, rename, delete. */
 import { computed, ref } from "vue";
 import * as AppSvc from "../../bindings/github.com/neurorift/neurorift/appservice.js";
+import * as Discovery from "../../bindings/github.com/neurorift/neurorift/discoveryservice.js";
 import * as Profile from "../../bindings/github.com/neurorift/neurorift/profileservice.js";
 import type { Profile as ProfileSummary } from "../../bindings/github.com/neurorift/neurorift/internal/profile/models.js";
 import type { LintIssue } from "../../bindings/github.com/neurorift/neurorift/internal/profile/models.js";
@@ -11,11 +12,13 @@ import { toast, errMsg } from "../lib/toast";
 import { askConfirm } from "../lib/confirm";
 import { fmtBytes, fmtDateTime, relTimeKey, sourceHost, isZeroTime } from "../lib/format";
 import Modal from "../components/Modal.vue";
+import DiscoveryItem from "../components/DiscoveryItem.vue";
 import {
   IconLink,
   IconClipboard,
   IconFile,
   IconQR,
+  IconGlobe,
   IconPlus,
   IconRefresh,
   IconCheck,
@@ -127,6 +130,24 @@ async function scanScreenQR(): Promise<void> {
     toast.error(errMsg(e));
   } finally {
     qrBusy.value = false;
+  }
+}
+
+/** Look for proxies shared by other devices on this network (#181). */
+const scanBusy = ref(false);
+const scanned = ref(false);
+const foundProxies = computed(() => store.discovery?.proxies ?? []);
+
+async function scanNetwork(): Promise<void> {
+  if (scanBusy.value) return;
+  scanBusy.value = true;
+  try {
+    store.discovery = await Discovery.ScanNow();
+    scanned.value = true;
+  } catch (e) {
+    toast.error(errMsg(e));
+  } finally {
+    scanBusy.value = false;
   }
 }
 
@@ -473,8 +494,22 @@ if (typeof window !== "undefined") {
           <IconQR v-else :size="14" />
           {{ t("profiles.scanQR") }}
         </button>
+        <button class="btn" :disabled="scanBusy" :title="t('discovery.scanHint')" @click="scanNetwork()">
+          <span v-if="scanBusy" class="spinner" />
+          <IconGlobe v-else :size="14" />
+          {{ scanBusy ? t("discovery.scanning") : t("discovery.scan") }}
+        </button>
         <span class="dim small">{{ t("profiles.addHint") }}</span>
       </div>
+    </section>
+
+    <!-- proxies on the local network (#181) -->
+    <section v-if="foundProxies.length || (scanned && !scanBusy)" class="panel">
+      <header class="panel-head">
+        <h2>{{ t("discovery.listTitle") }}</h2>
+      </header>
+      <DiscoveryItem v-for="p in foundProxies" :key="p.id" :proxy="p" />
+      <p v-if="!foundProxies.length" class="dim small">{{ t("discovery.none") }}</p>
     </section>
 
     <!-- empty state -->

@@ -20,7 +20,7 @@ const AppIdentifier = "app.neurorift.desktop"
 const UpdateRepo = "masthisis/win-proxy"
 
 // Version is overridden at build time via -ldflags "-X ...".
-var Version = "3.0.1"
+var Version = "3.1.0"
 
 // Event names emitted on the Wails event bus (backend -> frontend).
 const (
@@ -61,7 +61,10 @@ const (
 	// (off|system|pac, issue #15): tray radios and the Settings card
 	// stay in sync with the effective mode.
 	EventProxyMode = "proxy:mode" // payload: main.ProxyModeState (#15)
-	EventTrayMode  = "tray:mode"  // payload: string (rule|global|direct)
+	// EventDiscovery fires when LAN proxy discovery finds, loses or
+	// re-checks a proxy, and when a scan starts or ends (#181).
+	EventDiscovery = "discovery:changed" // payload: discovery.State
+	EventTrayMode  = "tray:mode"         // payload: string (rule|global|direct)
 )
 
 // Well-known mihomo object names injected by the config generator.

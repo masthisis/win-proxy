@@ -24,6 +24,7 @@ export const EV = {
   coreCrashLoop: "core:crashloop", // payload: string detail (issue #36)
   reportsChanged: "reports:changed", // payload: nil — pending set changed (issue #36)
   proxyGuard: "proxyguard:event", // payload: ProxyGuardStatus (issue #47)
+  discovery: "discovery:changed", // payload: discovery.State (issue #181)
 } as const;
 
 /** proxyguard.Status (payload of proxyguard:event, issue #47). */

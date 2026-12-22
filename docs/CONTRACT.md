@@ -226,6 +226,18 @@ storage the manual override editor uses; the generator emits them as
 `GEOIP,<CC>,<target>` above the catch-all (mihomo lowercases payloads
 internally — codes are matched case-insensitively end-to-end).
 
+### DiscoveryService (`discoveryservice`) — proxies on the local network (#181)
+| Method | Returns | Notes |
+| --- | --- | --- |
+| `List()` | `State` | `{scanning, proxies: Proxy[]}`, best first |
+| `ScanNow()` | `State` | full scan of every connected network, also when automatic discovery is off; can take over a minute |
+| `Add(id, username, password, connect)` | `{node, connected, latencyMs}` | checks the proxy (and login), saves it in the "LAN proxies" profile; `connect` also activates it, starts the engine, selects the node and tests it. Rejects with the failing step |
+| `Dismiss(id)` | — | hides the suggestion on this network until restart |
+
+`Proxy`: `{id: "ip:port", ip, port, socks, http, needsAuth, verified, latencyMs,
+gateway, network, saved, inUse, suggest}`. `verified` means a real request to
+`test.url` went through it; only entries with `suggest` belong in the banner.
+
 ## Events (backend → frontend; payloads arrive as `ev.data`)
 
 | Event | Payload |
@@ -248,6 +260,7 @@ internally — codes are matched case-insensitively end-to-end).
 | `core:crashloop` | `string` detail — crash-loop guard engaged (#36, also drives auto-reporting) |
 | `reports:changed` | `null` — the pending report set changed; re-fetch `ReportService.Pending()` |
 | `proxyguard:event` | `proxyguard.Status` — guard acted: `reapplied` / `killswitch` / `applied-on-start` (#47) |
+| `discovery:changed` | `discovery.State` — LAN proxies found, lost or re-checked; scan started or ended (#181) |
 | `proxy:mode` | `ProxyModeState` — OS proxy mode changed (#15); tray radios + Settings card + TitleBar re-sync |
 | `tray:sysproxy` | `bool` (tray-originated toggle; retired by #15 — `proxy:mode` replaces it) |
 | `tray:mode` | `string` (tray-originated mode switch) |
@@ -321,6 +334,8 @@ ui: {theme: "dark"|"light"|"system" (default dark), layout: "compact"|"desktop"
           (default compact)} — shell appearance (#123); frontend-only, never
           triggers a core restart/reload
 proxyGuard: {enable (default false), intervalSec (3..300, default 10), killSwitch (default false)} (#47)
+discovery: {disabled (default false)} — automatic LAN proxy discovery (#181);
+          inverted so that older documents load as "on"
 updates: {autoCheck (default true), includePrerelease (default false)}
 reporting: {enable (default true), githubToken} — token stored locally only (#36)
 window: {width, height, x, y, maximised, set} — persisted geometry (#44)

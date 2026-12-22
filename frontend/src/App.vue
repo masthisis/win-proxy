@@ -19,6 +19,7 @@ import { confirmState, resolveConfirm } from "./lib/confirm";
 import Toasts from "./components/Toasts.vue";
 import Modal from "./components/Modal.vue";
 import TitleBar from "./components/TitleBar.vue";
+import DiscoveryBanner from "./components/DiscoveryBanner.vue";
 import Dashboard from "./views/Dashboard.vue";
 import Profiles from "./views/Profiles.vue";
 import Test from "./views/Test.vue";
@@ -120,6 +121,7 @@ onMounted(() => {
 
       <div class="main">
         <main class="content">
+          <DiscoveryBanner />
           <component :is="currentView" />
         </main>
       </div>
@@ -130,6 +132,7 @@ onMounted(() => {
       <div class="body compact-body">
         <div class="main">
           <main class="content">
+            <DiscoveryBanner />
             <component :is="currentView" />
           </main>
         </div>
