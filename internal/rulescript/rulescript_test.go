@@ -378,3 +378,19 @@ func TestSortedTypes_ContainsVerifiedSet(t *testing.T) {
 		}
 	}
 }
+
+// A huge sparse array must be refused before anything allocates its slots.
+func TestCompile_HugeArraysAreRefused(t *testing.T) {
+	for _, src := range []string{
+		"return new Array(4294967295);",
+		"return [new Array(4294967295)];",
+		"return {a: new Array(4294967295)};",
+		"return and(new Array(4294967295), 'DIRECT');",
+		"return domain(new Array(4294967295), 'DIRECT');",
+		"return Object.defineProperty([], 0, {get() { throw new Error('x') }});",
+	} {
+		if rules, err := Compile(src); err == nil {
+			t.Errorf("%q: got %v, want an error", src, rules)
+		}
+	}
+}

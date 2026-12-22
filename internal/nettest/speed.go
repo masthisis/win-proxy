@@ -33,16 +33,17 @@ func (m *Manager) speedClient() *http.Client {
 // SpeedTest measures download (and optionally upload) throughput of one
 // node. Only one test may run at a time; call CancelSpeedTest to abort.
 func (m *Manager) SpeedTest(parent context.Context, node string) (*SpeedResult, error) {
-	m.speedMu.Lock()
-	defer m.speedMu.Unlock()
-	if m.speedCancel != nil {
-		return nil, fmt.Errorf("a speed test is already running")
+	release, err := m.useSelector(parent)
+	if err != nil {
+		return nil, err
 	}
+	defer release()
 	ctx, cancel := context.WithCancel(parent)
 	m.cancelMu.Lock()
 	m.speedCancel = cancel
 	m.cancelMu.Unlock()
 	defer func() {
+		cancel()
 		m.cancelMu.Lock()
 		m.speedCancel = nil
 		m.cancelMu.Unlock()

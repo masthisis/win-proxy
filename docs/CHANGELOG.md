@@ -1,5 +1,5 @@
 # Changelog
-## Unreleased
+## v3.1.2 — your profiles, settings and proxy stay yours
 
 ### Fixed: profiles and settings could be lost (#187)
 
@@ -27,6 +27,18 @@
   check never ran. It now uses the published one.
 - If the checksum can't be reached, you can still install, and Settings says
   clearly that the update wasn't verified.
+
+### Fixed: smaller bugs (#193)
+
+- Failover keeps working after you switch to a profile with other groups.
+- Speed tests and failover checks no longer disturb each other.
+- Your custom subscription headers and the subscription address are no longer
+  passed on when a panel redirects to another server.
+- Problem reports are sent once, and share links and subscription addresses
+  are removed from them.
+- A rule script can no longer use up all memory with a huge array.
+- Ctrl+U on the Profiles page updates once, however often you opened it.
+- The log file is limited to 5 MB, plus one older file.
 
 ## v3.1.1 — the engine stays up through updates and crashes
 

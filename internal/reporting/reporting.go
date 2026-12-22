@@ -124,6 +124,11 @@ type Manager struct {
 	logTail func(n int) []string                  // app log ring tail (wired by Container)
 	coreIn  func() (coreVersion, engState string) // wired by Container
 
+	// sendMu makes sending one at a time: the retry loop and the UI work on
+	// the same queue and would otherwise file a report twice. It also guards
+	// state.
+	sendMu sync.Mutex
+
 	mu      sync.Mutex
 	pending []Capture // mirror of pending/*.json for the UI
 
@@ -349,7 +354,10 @@ func (m *Manager) drain(ctx context.Context) {
 			if !m.set.Get().Reporting.Enable {
 				return // feature disabled; keep everything pending
 			}
-			if ok, _ := m.state.allow(c.Signature, time.Now(), false); !ok {
+			m.sendMu.Lock()
+			ok, _ := m.state.allow(c.Signature, time.Now(), false)
+			m.sendMu.Unlock()
+			if !ok {
 				continue
 			}
 		}
@@ -365,6 +373,19 @@ func (m *Manager) send(ctx context.Context, c *Capture) (string, error) {
 	if token == "" {
 		return "", fmt.Errorf("no GitHub token configured")
 	}
+	m.sendMu.Lock()
+	defer m.sendMu.Unlock()
+	if _, err := os.Stat(filepath.Join(m.pendingDir(), c.ID+".json")); os.IsNotExist(err) {
+		// Sent (or deleted) while we waited.
+		if data, err := os.ReadFile(filepath.Join(m.sentDir(), c.ID+".json")); err == nil {
+			var sent Capture
+			if json.Unmarshal(data, &sent) == nil {
+				return sent.Sent.URL, nil
+			}
+		}
+		return "", fmt.Errorf("report %s no longer exists", c.ID)
+	}
+	c.redactAll() // it may have been captured before today's redaction rules
 	auto := c.Type != TypeManual && c.Type != TypeTest
 	if ok, reason := m.state.allow(c.Signature, time.Now(), !auto); !ok {
 		return "", fmt.Errorf("report suppressed: %s", reason)

@@ -62,3 +62,35 @@ func TestSanitizeHeaders(t *testing.T) {
 		t.Errorf("cap not enforced: %d entries", len(got))
 	}
 }
+
+// Custom headers are usually panel credentials: they must not follow a
+// redirect to another server, and neither must the subscription address.
+func TestFetchRedirectKeepsSecrets(t *testing.T) {
+	var got http.Header
+	target := func(w http.ResponseWriter, r *http.Request) { got = r.Header.Clone() }
+	other := httptest.NewServer(http.HandlerFunc(target))
+	defer other.Close()
+	var panel *httptest.Server
+	panel = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/away":
+			http.Redirect(w, r, other.URL, http.StatusFound)
+		case "/home":
+			http.Redirect(w, r, panel.URL+"/final", http.StatusFound)
+		default:
+			target(w, r)
+		}
+	}))
+	defer panel.Close()
+
+	f := NewFetcher("", 5*time.Second)
+	f.Headers = map[string]string{"X-Api-Key": "key", "User-Agent": "custom/1"}
+	for path, wantKey := range map[string]string{"/away": "", "/home": "key"} {
+		if _, err := f.Fetch(context.Background(), panel.URL+path+"?token=x"); err != nil {
+			t.Fatal(err)
+		}
+		if got.Get("X-Api-Key") != wantKey || got.Get("Referer") != "" || got.Get("User-Agent") != "custom/1" {
+			t.Errorf("%s: headers at the target = %v", path, got)
+		}
+	}
+}
