@@ -491,10 +491,11 @@ func (m *Manager) healPorts(s settings.Settings) settings.Settings {
 	if !changed {
 		return s
 	}
-	saved, err := m.Settings.Replace(s)
+	_, saved, err := m.Settings.Update(func(cur *settings.Settings) { cur.Ports = s.Ports })
 	if err != nil {
+		// The config generator, system proxy and PAC all read the stored
+		// ports, so unsaved ones must not be used here either.
 		m.Log.Warn("port healing: could not persist the new ports", "err", err)
-		return s
 	}
 	return saved
 }

@@ -154,9 +154,7 @@ func (p *geometryPersister) flush() {
 	if cur == next {
 		return
 	}
-	doc := p.c.Settings.Get()
-	doc.Window = next
-	if _, err := p.c.Settings.Replace(doc); err != nil {
+	if _, _, err := p.c.Settings.Update(func(s *settings.Settings) { s.Window = next }); err != nil {
 		// Non-fatal: geometry persistence must never break the app.
 		return
 	}

@@ -112,3 +112,45 @@ func TestRestoreRejectsZipSlip(t *testing.T) {
 		t.Fatal("restore must reject path traversal entries")
 	}
 }
+
+// A restore may only write what an export contains (issue #187).
+func TestRestoreWritesOnlyStateFiles(t *testing.T) {
+	p := fakePaths(t)
+	src := filepath.Join(t.TempDir(), "extra.zip")
+	f, err := os.Create(src)
+	if err != nil {
+		t.Fatal(err)
+	}
+	zw := zip.NewWriter(f)
+	for name, body := range map[string]string{
+		markerName:                markerPrefix,
+		"settings.json":           `{"language":"fa"}`,
+		`clash\c9.yaml`:           "from a Windows tool",
+		"core/mihomo.exe":         "x",
+		"clash/nested/other.yaml": "x",
+	} {
+		w, err := zw.Create(name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, _ = w.Write([]byte(body))
+	}
+	_ = zw.Close()
+	_ = f.Close()
+
+	sum, err := Restore(p, src)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if sum.Files != 2 {
+		t.Fatalf("wrote %d files, want settings and one clash file", sum.Files)
+	}
+	if _, err := os.Stat(filepath.Join(p.ClashDir, "c9.yaml")); err != nil {
+		t.Fatal(err)
+	}
+	for _, bad := range []string{"core/mihomo.exe", "clash/nested/other.yaml"} {
+		if _, err := os.Stat(filepath.Join(p.Root, bad)); !os.IsNotExist(err) {
+			t.Fatalf("%s must not be written, stat err = %v", bad, err)
+		}
+	}
+}

@@ -18,7 +18,9 @@ type Manager struct {
 	bus   *bus.Bus
 	log   *slog.Logger
 
-	mu  sync.RWMutex
+	writeMu sync.Mutex // held across read-modify-save, so writers queue up
+
+	mu  sync.RWMutex // guards cur only; readers never wait for the disk
 	cur Settings
 }
 
@@ -67,23 +69,47 @@ func (m *Manager) Get() Settings {
 
 // Replace validates and persists a whole settings document, then emits
 // settings:changed. Returns the sanitized document actually stored.
+//
+// It overwrites every field, so code that changes only some of them must use
+// Update: otherwise it undoes edits made since it read the document.
 func (m *Manager) Replace(next Settings) (Settings, error) {
-	next.validate()
+	_, saved, err := m.Update(func(s *Settings) { *s = next })
+	return saved, err
+}
 
-	m.mu.Lock()
-	prev := m.cur
-	m.cur = next
-	m.mu.Unlock()
-
-	if err := m.store.Save(next); err != nil {
+// Update applies change to the current settings as one step, then validates,
+// persists and emits settings:changed. It returns the documents before and
+// after. When the save fails nothing changes and both are the old one.
+//
+// change gets a shallow copy: assign new slices and maps, never modify the
+// existing ones. It must not call back into the manager.
+func (m *Manager) Update(change func(*Settings)) (prev, saved Settings, err error) {
+	prev, next, err := m.write(change)
+	if err != nil {
 		m.log.Error("settings save failed", "err", err)
-		return next, err
+		return prev, prev, err
 	}
 	m.log.Info("settings updated",
 		"configReload", NeedsConfigReload(prev, next),
 		"coreRestart", NeedsCoreRestart(prev, next))
 	m.bus.Emit(nr.EventSettingsChanged, nil)
-	return next, nil
+	return prev, next, nil
+}
+
+func (m *Manager) write(change func(*Settings)) (prev, next Settings, err error) {
+	m.writeMu.Lock()
+	defer m.writeMu.Unlock()
+	prev = m.Get()
+	next = prev
+	change(&next)
+	next.validate()
+	if err := m.store.Save(next); err != nil {
+		return prev, prev, err
+	}
+	m.mu.Lock()
+	m.cur = next
+	m.mu.Unlock()
+	return prev, next, nil
 }
 
 // ResetToDefaults restores the factory settings document (factory reset

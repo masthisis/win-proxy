@@ -2,10 +2,13 @@ package settings
 
 import (
 	"encoding/json"
+	"fmt"
 	"log/slog"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/neurorift/neurorift/internal/bus"
@@ -187,5 +190,45 @@ func TestDiscoveryDefaultsOnAndStaysOff(t *testing.T) {
 	}
 	if !NewManager(path, bus.New(nil), nil).Get().Discovery.Disabled {
 		t.Fatal("off was lost on restart")
+	}
+}
+
+// Two writers changing different fields must both win (issue #187).
+func TestUpdateKeepsConcurrentEdits(t *testing.T) {
+	m := NewManager(filepath.Join(t.TempDir(), "settings.json"), bus.New(slog.Default()), nil)
+	var wg sync.WaitGroup
+	for i := range 20 {
+		wg.Go(func() {
+			if _, _, err := m.Update(func(s *Settings) {
+				s.ProxyChains = append(slices.Clone(s.ProxyChains), ProxyChain{
+					ID: fmt.Sprint("c", i), Node: fmt.Sprint("n", i), Via: "front",
+				})
+			}); err != nil {
+				t.Error(err)
+			}
+		})
+	}
+	wg.Wait()
+	if n := len(m.Get().ProxyChains); n != 20 {
+		t.Fatalf("%d of 20 concurrent edits survived", n)
+	}
+}
+
+func TestFailedSaveChangesNothing(t *testing.T) {
+	blocker := filepath.Join(t.TempDir(), "file")
+	if err := os.WriteFile(blocker, nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	// The parent "folder" is a file, so every save fails.
+	m := NewManager(filepath.Join(blocker, "settings.json"), bus.New(slog.Default()), nil)
+	before := m.Get().Mode
+	next := m.Get()
+	next.Mode = "global"
+	got, err := m.Replace(next)
+	if err == nil {
+		t.Fatal("save must fail")
+	}
+	if got.Mode != before || m.Get().Mode != before {
+		t.Fatalf("unsaved mode kept: returned %q, current %q, want %q", got.Mode, m.Get().Mode, before)
 	}
 }

@@ -15,14 +15,18 @@ package backup
 
 import (
 	"archive/zip"
+	"encoding/json"
 	"fmt"
 	"io"
 	"os"
+	"path"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
 	"github.com/neurorift/neurorift/internal/appmeta"
+	"github.com/neurorift/neurorift/internal/fsutil"
 	"github.com/neurorift/neurorift/internal/nr"
 )
 
@@ -51,6 +55,16 @@ func stateFiles(p *appmeta.Paths) []string {
 		filepath.Base(p.Settings),
 		filepath.Base(p.Profiles),
 	}
+}
+
+// isState reports whether a cleaned, slash-separated zip name is a file that
+// Export writes. A restore must never touch anything else in the data root.
+func isState(p *appmeta.Paths, name string) bool {
+	if slices.Contains(stateFiles(p), name) {
+		return true
+	}
+	dir, file := path.Split(name)
+	return file != "" && (dir == "providers/" || dir == "clash/")
 }
 
 // Export writes the app state to destPath and returns a summary.
@@ -130,7 +144,7 @@ type entry struct {
 }
 
 // readZip validates the archive and stages every allowed entry.
-func readZip(srcPath string) ([]entry, error) {
+func readZip(p *appmeta.Paths, srcPath string) ([]entry, error) {
 	r, err := zip.OpenReader(srcPath)
 	if err != nil {
 		return nil, fmt.Errorf("open backup: %w", err)
@@ -140,13 +154,16 @@ func readZip(srcPath string) ([]entry, error) {
 	var entries []entry
 	foundMarker := false
 	for _, zf := range r.File {
-		name := filepath.Clean(zf.Name)
+		name := path.Clean(strings.ReplaceAll(zf.Name, `\`, "/"))
 		if name == markerName {
 			foundMarker = true
 			continue
 		}
-		if strings.HasPrefix(name, "..") || filepath.IsAbs(name) {
+		if strings.HasPrefix(name, "..") || path.IsAbs(name) || strings.Contains(name, ":") {
 			return nil, fmt.Errorf("unsafe entry %q in backup", zf.Name)
+		}
+		if zf.FileInfo().IsDir() || !isState(p, name) {
+			continue // folders and files that Export never writes
 		}
 		if zf.UncompressedSize64 > 50<<20 {
 			return nil, fmt.Errorf("entry %q too large", zf.Name)
@@ -159,6 +176,9 @@ func readZip(srcPath string) ([]entry, error) {
 		rc.Close()
 		if err != nil {
 			return nil, err
+		}
+		if path.Ext(name) == ".json" && !json.Valid(data) {
+			return nil, fmt.Errorf("%s in this backup is damaged", name)
 		}
 		entries = append(entries, entry{name: name, data: data})
 	}
@@ -175,7 +195,7 @@ func readZip(srcPath string) ([]entry, error) {
 // then writes the staged entries into the data root. The caller must
 // arrange for the app to reload (engine stopped / app restart).
 func Restore(p *appmeta.Paths, srcPath string) (*RestoreSummary, error) {
-	entries, err := readZip(srcPath)
+	entries, err := readZip(p, srcPath)
 	if err != nil {
 		return nil, err
 	}
@@ -196,7 +216,7 @@ func Restore(p *appmeta.Paths, srcPath string) (*RestoreSummary, error) {
 	written := 0
 	for _, e := range entries {
 		dest := filepath.Join(p.Root, e.name)
-		if err := os.WriteFile(dest, e.data, 0o644); err != nil {
+		if err := fsutil.WriteFileAtomic(dest, e.data, 0o644); err != nil {
 			return nil, fmt.Errorf("write %s: %w (safety backup at %s)", e.name, err, safety)
 		}
 		written++
