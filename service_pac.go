@@ -25,6 +25,7 @@ import (
 	"github.com/neurorift/neurorift/internal/nr"
 	"github.com/neurorift/neurorift/internal/pacserve"
 	"github.com/neurorift/neurorift/internal/platform"
+	"github.com/neurorift/neurorift/internal/settings"
 )
 
 // ProxyModeState is the tri-state proxy-mode snapshot for the UI.
@@ -158,14 +159,12 @@ func (s *SysService) SetProxyMode(mode string) error {
 	if !validProxyModes[mode] {
 		return fmt.Errorf("unknown proxy mode %q (want off|system|pac)", mode)
 	}
-	next := s.c.Settings.Get()
-	if next.ProxyMode == mode && mode != "pac" {
+	if s.c.Settings.Get().ProxyMode == mode && mode != "pac" {
 		// Idempotent no-op (pac re-applies — the listener or the PAC
 		// content may need a refresh).
 		return nil
 	}
-	next.ProxyMode = mode
-	if _, err := s.c.Settings.Replace(next); err != nil {
+	if _, _, err := s.c.Settings.Update(func(cur *settings.Settings) { cur.ProxyMode = mode }); err != nil {
 		return err
 	}
 	if err := s.c.applyProxyMode(mode); err != nil {
@@ -188,9 +187,7 @@ func (s *SysService) SavePACScript(script string) error {
 	if script != "" && !strings.Contains(script, "FindProxyForURL") {
 		return fmt.Errorf("PAC script must define FindProxyForURL")
 	}
-	next := s.c.Settings.Get()
-	next.PAC.Script = script
-	if _, err := s.c.Settings.Replace(next); err != nil {
+	if _, _, err := s.c.Settings.Update(func(cur *settings.Settings) { cur.PAC.Script = script }); err != nil {
 		return err
 	}
 	if s.c.PAC.Running() {

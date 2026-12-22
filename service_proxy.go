@@ -10,6 +10,7 @@ import (
 	"github.com/neurorift/neurorift/internal/engine"
 	"github.com/neurorift/neurorift/internal/nettest"
 	"github.com/neurorift/neurorift/internal/nr"
+	"github.com/neurorift/neurorift/internal/settings"
 )
 
 // ProxyService reads and drives the running core.
@@ -160,10 +161,8 @@ func (s *ProxyService) SetMode(mode string) error {
 		return err
 	}
 	// Keep settings in sync so restarts preserve the mode.
-	cur := s.c.Settings.Get()
-	if cur.Mode != mode {
-		cur.Mode = mode
-		_, _ = s.c.Settings.Replace(cur)
+	if s.c.Settings.Get().Mode != mode {
+		_, _, _ = s.c.Settings.Update(func(cur *settings.Settings) { cur.Mode = mode })
 	}
 	return nil
 }

@@ -10,12 +10,15 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
 	"time"
 
 	"github.com/neurorift/neurorift/internal/bus"
+	"github.com/neurorift/neurorift/internal/fsutil"
 	"github.com/neurorift/neurorift/internal/nr"
 	"github.com/neurorift/neurorift/internal/settings"
 	"github.com/neurorift/neurorift/internal/xjson"
@@ -84,9 +87,22 @@ func NewManager(registryPath, providersDir, clashDir string, b *bus.Bus, s *sett
 		now:      time.Now,
 	}
 	m.reg = m.store.LoadOrDefault(Registry{})
+	m.reg.Profiles = slices.DeleteFunc(m.reg.Profiles, func(p Profile) bool {
+		if safeID(p.ID) {
+			return false
+		}
+		log.Warn("dropping profile with an unsafe id", "name", p.Name)
+		return true
+	})
 	m.healLegacyProviders()
 	return m
 }
+
+var idPattern = regexp.MustCompile(`^[A-Za-z0-9_-]{1,64}$`)
+
+// safeID reports whether an ID may become part of a file path. Our own IDs
+// always qualify; the check is for registries and backups from elsewhere.
+func safeID(id string) bool { return idPattern.MatchString(id) }
 
 // healLegacyProviders rewrites provider files materialized before the
 // splithttp→xhttp normalization landed (see transport.go): a profile
@@ -614,9 +630,6 @@ func (m *Manager) Update(ctx context.Context, id string) (*Summary, error) {
 		if err != nil {
 			return nil, m.updateFailed(id, fmt.Errorf("reload %s: %w", p.Name, err))
 		}
-		if dec.Parsed.Kind == KindNodes {
-			dec.Parsed.Kind = KindLocal
-		}
 	default: // subscriptions
 		m.progress(id, PhaseFetching, p.Source)
 		resp, err := m.fetchWithFallback(ctx, p.Source, p.UserAgent, p.Headers)
@@ -628,15 +641,17 @@ func (m *Manager) Update(ctx context.Context, id string) (*Summary, error) {
 		if err != nil {
 			return nil, m.updateFailed(id, fmt.Errorf("update %s: %w", p.Name, err))
 		}
-		// Keep the original kind if the server switches format on us.
-		if p.Kind == KindClash && dec.Parsed.Kind != KindClash {
-			dec.Parsed.Kind = KindClash
-		}
 		if resp.SubInfo != nil {
 			p.SubInfo = resp.SubInfo
 		}
 	}
 
+	// The source may switch between share links and Clash YAML. The profile
+	// follows it: each kind has its own file, so the old one goes stale.
+	before := p
+	if dec.Parsed.Kind == KindClash && p.Kind == KindLocal {
+		dec.Parsed.Kind = KindLocal
+	}
 	if err := m.materialize(id, dec.Parsed); err != nil {
 		return nil, m.updateFailed(id, err)
 	}
@@ -644,6 +659,7 @@ func (m *Manager) Update(ctx context.Context, id string) (*Summary, error) {
 	m.mu.Lock()
 	for i := range m.reg.Profiles {
 		if m.reg.Profiles[i].ID == id {
+			m.reg.Profiles[i].Kind = dec.Parsed.Kind
 			m.reg.Profiles[i].UpdatedAt = m.now()
 			m.reg.Profiles[i].NodeCount = decNodeCount(dec.Parsed)
 			m.reg.Profiles[i].SubInfo = p.SubInfo
@@ -660,10 +676,17 @@ func (m *Manager) Update(ctx context.Context, id string) (*Summary, error) {
 	m.emitList()
 	m.progress(id, PhaseDone, doneDetail(p.NodeCount, dec.Warnings))
 
-	if m.ActiveID() == id {
-		if err := m.reapply(ctx, "profile-updated"); err != nil {
-			return nil, err
-		}
+	// Every nodes profile is declared in the runtime config (#42), so a kind
+	// change matters even when the profile is not active.
+	switched := before.Kind != p.Kind
+	if m.ActiveID() == id || switched {
+		err = m.reapply(ctx, "profile-updated")
+	}
+	if switched {
+		m.removeMaterialized(&before)
+	}
+	if err != nil {
+		return nil, err
 	}
 	return &p, nil
 }
@@ -736,7 +759,10 @@ func (m *Manager) materialize(id string, pc *ParsedContent) error {
 			return err
 		}
 	case KindClash, KindLocal:
-		if err := os.WriteFile(m.paths.ClashPath(id), []byte(pc.Raw), 0o644); err != nil {
+		if strings.TrimSpace(pc.Raw) == "" {
+			return errors.New("refusing to store an empty Clash profile")
+		}
+		if err := fsutil.WriteFileAtomic(m.paths.ClashPath(id), []byte(pc.Raw), 0o644); err != nil {
 			return fmt.Errorf("write clash file: %w", err)
 		}
 	default:

@@ -1,4 +1,18 @@
 # Changelog
+## Unreleased
+
+### Fixed: profiles and settings could be lost (#187)
+
+- Restoring a backup onto the same install no longer deletes the profiles it
+  just restored.
+- A backup without a single readable profile is refused. It used to empty
+  your profile list.
+- A subscription that switches between share links and Clash YAML now updates
+  correctly. It used to end up empty, or not update at all.
+- Two settings changes at the same moment no longer undo each other, and a
+  change that can't be saved is no longer half applied.
+- Backup restore checks its input more strictly.
+
 ## v3.1.1 — the engine stays up through updates and crashes
 
 ### Fixed: the engine could stop, or claim to run when it didn't (#184)

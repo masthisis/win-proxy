@@ -49,7 +49,7 @@ a bound signature changes.
 | `AddFromText(text, name)` | `Profile` | parsed content (links/clash yaml) |
 | `ImportFromClipboard()` | `Profile` | |
 | `AddFromFile(path)` | `Profile` | accepts Clash YAML, sing-box JSON, wg-quick .conf AND QR images (PNG/JPEG — payload decoded and imported, #102) |
-| `Update(id)` | `Profile` | refresh + hot-apply |
+| `Update(id)` | `Profile` | refresh + hot-apply; `kind` follows the source when it switches between share links and Clash YAML (#187) |
 | `Remove(id)` | – | removes files; reverts engine if active |
 | `SetActive(id)` | – | hot-applies the profile |
 | `Rename(id, name)` / `SetInterval(id, hours)` | – | 0 hours = manual |
@@ -199,7 +199,7 @@ stays in the local bundle file.
 | Method | Returns | Notes |
 | --- | --- | --- |
 | `ExportBackup()` | `BackupExportResult` | `{path, profiles, bytes}` — writes `<data>/backups/neurorift-backup-YYYYMMDD-HHMMSS.nrbackup` atomically: the full settings document + every profile with its materialized content |
-| `ImportBackup()` | `RestoreReport` | `{profiles, skipped?, activeId}` — native `.nrbackup`/`.json` dialog, full-replace restore applied IN PLACE (no restart): settings via the validated Replace pipeline, profiles re-decoded through DecodeContent (P2 sanitize + dedupe); broken entries skipped and reported; `null` when cancelled |
+| `ImportBackup()` | `RestoreReport` | `{profiles, skipped?, activeId}` — native `.nrbackup`/`.json` dialog, full-replace restore applied IN PLACE (no restart): settings via the validated Replace pipeline, profiles re-decoded through DecodeContent (P2 sanitize + dedupe); broken entries skipped and reported, a backup with no readable profile is refused before anything changes (#187); `null` when cancelled |
 | `OpenBackupsFolder()` | – | reveals the managed backups directory |
 
 #### .nrbackup document (v1)

@@ -58,8 +58,9 @@ type RestoreReport struct {
 	ActiveID string   `json:"activeId"`
 }
 
-// ValidateBackup checks the archive is a NeuroRift document of a known
-// schema version without touching any state.
+// ValidateBackup checks, without touching any state, that the archive is a
+// NeuroRift document of a known schema version and that restoring it would
+// not just empty the store.
 func ValidateBackup(arch *BackupArchive) error {
 	if arch == nil {
 		return errors.New("empty backup document")
@@ -71,18 +72,45 @@ func ValidateBackup(arch *BackupArchive) error {
 		return fmt.Errorf("unsupported backup version %d (expected %d)",
 			arch.Version, BackupDocVersion)
 	}
+	for _, e := range arch.Profiles {
+		if _, err := decodeEntry(e); err == nil {
+			return nil
+		}
+	}
+	if len(arch.Profiles) > 0 {
+		return errors.New("none of the profiles in this backup can be read")
+	}
 	return nil
+}
+
+// decodeEntry runs one entry through the import pipeline.
+func decodeEntry(e BackupEntry) (*ParsedContent, error) {
+	if !safeID(e.Profile.ID) {
+		return nil, fmt.Errorf("invalid profile id %q", e.Profile.ID)
+	}
+	dec, err := DecodeContent(e.Content)
+	if err != nil {
+		return nil, err
+	}
+	return dec.Parsed, nil
+}
+
+// materializedPath returns the file holding a profile's content ("" for an
+// unknown kind).
+func (m *Manager) materializedPath(p *Profile) string {
+	switch p.Kind {
+	case KindNodes:
+		return m.paths.ProviderPath(p.ID)
+	case KindClash, KindLocal:
+		return m.paths.ClashPath(p.ID)
+	}
+	return ""
 }
 
 // readMaterialized returns the on-disk file content of one profile.
 func (m *Manager) readMaterialized(p *Profile) (string, error) {
-	var path string
-	switch p.Kind {
-	case KindNodes:
-		path = m.paths.ProviderPath(p.ID)
-	case KindClash, KindLocal:
-		path = m.paths.ClashPath(p.ID)
-	default:
+	path := m.materializedPath(p)
+	if path == "" {
 		return "", fmt.Errorf("unknown profile kind %q", p.Kind)
 	}
 	data, err := os.ReadFile(path)
@@ -119,14 +147,11 @@ func (m *Manager) ExportBackup(settingsDoc json.RawMessage) (*BackupArchive, err
 	return arch, nil
 }
 
-// removeMaterialized deletes the stored files of one profile (full-replace
-// semantics on restore). Missing files are fine.
+// removeMaterialized deletes the stored file of one profile. A missing file
+// is fine.
 func (m *Manager) removeMaterialized(p *Profile) {
-	switch p.Kind {
-	case KindNodes:
-		_ = os.Remove(m.paths.ProviderPath(p.ID))
-	case KindClash, KindLocal:
-		_ = os.Remove(m.paths.ClashPath(p.ID))
+	if path := m.materializedPath(p); path != "" {
+		_ = os.Remove(path)
 	}
 }
 
@@ -134,7 +159,8 @@ func (m *Manager) removeMaterialized(p *Profile) {
 // Entries are decoded through DecodeContent FIRST (P2: sanitize + dedupe,
 // exactly as a fresh import), materialized, then the registry is swapped
 // atomically and the engine re-applied. Broken entries are skipped and
-// reported; they never abort the restore. The active selection survives when
+// reported; they never abort the restore. A write error does abort it, since
+// the current profiles must not be traded for an incomplete set. The active selection survives when
 // its profile made it through, otherwise the first restored profile becomes
 // active (matching the fresh-import behaviour of commitNew).
 func (m *Manager) RestoreBackup(ctx context.Context, arch *BackupArchive) (*RestoreReport, error) {
@@ -149,18 +175,20 @@ func (m *Manager) RestoreBackup(ctx context.Context, arch *BackupArchive) (*Rest
 	report := &RestoreReport{}
 	for _, e := range arch.Profiles {
 		name := strings.TrimSpace(e.Profile.Name)
-		dec, err := DecodeContent(e.Content)
+		parsed, err := decodeEntry(e)
 		if err != nil {
 			report.Skipped = append(report.Skipped, name)
 			continue
 		}
-		if err := m.materialize(e.Profile.ID, dec.Parsed); err != nil {
-			report.Skipped = append(report.Skipped, name)
-			continue
+		if err := m.materialize(e.Profile.ID, parsed); err != nil {
+			return nil, fmt.Errorf("restore profile %q: %w", name, err)
 		}
 		p := e.Profile
 		p.Name = name
-		p.NodeCount = decNodeCount(dec.Parsed)
+		if p.Kind != KindLocal || parsed.Kind != KindClash {
+			p.Kind = parsed.Kind // the file just written decides
+		}
+		p.NodeCount = decNodeCount(parsed)
 		if _, seen := byID[p.ID]; !seen {
 			order = append(order, p.ID)
 		}
@@ -191,18 +219,24 @@ func (m *Manager) RestoreBackup(ctx context.Context, arch *BackupArchive) (*Rest
 	}
 
 	m.mu.Lock()
-	// Full replace: drop the previous materialized files first — the
-	// registry is the source of truth, orphans must not survive.
-	for i := range m.reg.Profiles {
-		m.removeMaterialized(&m.reg.Profiles[i])
-	}
-	m.reg.Profiles = restored
-	m.reg.ActiveID = activeID
-	err := m.store.Save(m.reg)
-	m.mu.Unlock()
-	if err != nil {
+	next := Registry{Profiles: restored, ActiveID: activeID}
+	if err := m.store.Save(next); err != nil {
+		m.mu.Unlock()
 		return nil, fmt.Errorf("persist restored registry: %w", err)
 	}
+	// Full replace: drop the files of the previous profiles, except those the
+	// restored set just wrote (same id when restoring onto the same install).
+	keep := map[string]bool{}
+	for i := range restored {
+		keep[m.materializedPath(&restored[i])] = true
+	}
+	for i := range m.reg.Profiles {
+		if old := &m.reg.Profiles[i]; !keep[m.materializedPath(old)] {
+			m.removeMaterialized(old)
+		}
+	}
+	m.reg = next
+	m.mu.Unlock()
 
 	report.Profiles = len(restored)
 	report.ActiveID = activeID
