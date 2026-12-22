@@ -43,7 +43,7 @@ const (
 	StateNone        = "none"        // checked: up to date
 	StateAvailable   = "available"   // checked: newer release exists
 	StateDownloading = "downloading" // setup exe downloading
-	StateReady       = "ready"       // setup downloaded + verified
+	StateReady       = "ready"       // setup downloaded (see Unverified)
 	StateError       = "error"       // last action failed (see Detail)
 	StateRestarting  = "restarting"  // installer launched, app quitting
 )
@@ -65,6 +65,9 @@ type Status struct {
 	// Notify is true exactly once per new version detected by the
 	// background loop (persisted) — the frontend turns it into a toast.
 	Notify bool `json:"notify,omitempty"`
+	// Unverified is true when an update is ready but no checksum file could
+	// be reached, so nobody confirmed the download is the published one.
+	Unverified bool `json:"unverified,omitempty"`
 }
 
 // persistedState is the tiny updatestate.json kept next to settings.json.
@@ -219,7 +222,9 @@ func SetupAssetName(tag string) string {
 	return "NeuroRift-" + strings.TrimPrefix(tag, "v") + "-windows-x64-setup.exe"
 }
 
-const checksumsAsset = "checksums-windows-x64.txt"
+// checksumsAssets are the names a release may publish its SHA256 sums under,
+// in the order we look for them.
+var checksumsAssets = []string{"checksums-all-platforms.txt", "checksums-windows-x64.txt"}
 
 // resolveLatest returns the newest tag on the configured channel.
 func (m *Manager) resolveLatest(ctx context.Context, includePre bool) (string, error) {
@@ -341,7 +346,7 @@ func (m *Manager) now() time.Time {
 }
 
 // Download fetches the setup exe for Latest (only valid in "available"
-// state) into Dir and verifies its SHA256 against the checksums asset.
+// state) into Dir and verifies its SHA256 against the release's checksums.
 // Progress is reported via Status.Percent + Detail on the event bus.
 // Callers run it on a goroutine; it returns the final status.
 func (m *Manager) Download(ctx context.Context) (Status, error) {
@@ -390,6 +395,9 @@ func (m *Manager) Download(ctx context.Context) (Status, error) {
 			return st, verifyErr
 		}
 		detail = "checksums unavailable, skipped verification"
+		if m.Log != nil {
+			m.Log.Warn("update could not be verified", "asset", asset, "err", verifyErr)
+		}
 	}
 
 	dst := filepath.Join(m.Dir, asset)
@@ -406,36 +414,46 @@ func (m *Manager) Download(ctx context.Context) (Status, error) {
 	m.saveState(p)
 
 	st := Status{State: StateReady, Current: cur.Current, Latest: tag,
-		NotesURL: m.notesURLFor(tag), Detail: detail, Percent: 100, Installed: m.installedSafe()}
+		NotesURL: m.notesURLFor(tag), Detail: detail, Percent: 100, Installed: m.installedSafe(),
+		Unverified: verifyErr != nil}
 	m.setStatus(st)
 	return st, nil
 }
 
 var errChecksumMismatch = errors.New("checksum mismatch")
 
-// verifyChecksum downloads the checksums asset and compares the SHA256 of
-// the downloaded setup exe.
-func (m *Manager) verifyChecksum(ctx context.Context, setupPath, asset, prefix string) error {
-	url := m.BaseURL + "/" + m.Repo + "/releases/download/" + m.statusLatest() + "/" + checksumsAsset
-	tmp, err := ghfetch.Download(ctx, url, prefix, m.Dir, nil)
-	if err != nil {
-		return fmt.Errorf("checksums download failed: %w", err)
+// publishedSum returns the SHA256 a release lists for asset.
+func (m *Manager) publishedSum(ctx context.Context, asset, prefix string) (string, error) {
+	var errs []error
+	for _, name := range checksumsAssets {
+		url := m.BaseURL + "/" + m.Repo + "/releases/download/" + m.statusLatest() + "/" + name
+		tmp, err := ghfetch.Download(ctx, url, prefix, m.Dir, nil)
+		if err != nil {
+			errs = append(errs, fmt.Errorf("%s: %w", name, err))
+			continue
+		}
+		data, err := os.ReadFile(tmp)
+		_ = os.Remove(tmp)
+		if err != nil {
+			return "", err
+		}
+		for _, line := range strings.Split(string(data), "\n") {
+			fields := strings.Fields(line)
+			if len(fields) == 2 && fields[1] == asset {
+				return strings.ToLower(fields[0]), nil
+			}
+		}
+		errs = append(errs, fmt.Errorf("%s does not list %s", name, asset))
 	}
-	defer os.Remove(tmp)
-	data, err := os.ReadFile(tmp)
+	return "", errors.Join(errs...)
+}
+
+// verifyChecksum compares the SHA256 of the downloaded setup exe with the
+// published one.
+func (m *Manager) verifyChecksum(ctx context.Context, setupPath, asset, prefix string) error {
+	want, err := m.publishedSum(ctx, asset, prefix)
 	if err != nil {
 		return err
-	}
-	want := ""
-	for _, line := range strings.Split(string(data), "\n") {
-		fields := strings.Fields(line)
-		if len(fields) == 2 && fields[1] == asset {
-			want = strings.ToLower(fields[0])
-			break
-		}
-	}
-	if want == "" {
-		return fmt.Errorf("%s not listed in %s", asset, checksumsAsset)
 	}
 	f, err := os.Open(setupPath)
 	if err != nil {

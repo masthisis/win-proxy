@@ -14,6 +14,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -45,6 +46,14 @@ func TestRedactTokenShapes(t *testing.T) {
 		"https://user:p4ssw0rd@example.com/sub":                                               "https://user:[REDACTED]@example.com/sub",
 		"vmess uuid=abc12345-1234-5678-1234-abcdefabcdef password=hunter2secret":              "vmess uuid=abc12345-1234-5678-1234-abcdefabcdef password=[REDACTED]",
 		"controllerSecret=0123456789abcdef0123456789abcdef":                                   "controllerSecret=[REDACTED]",
+	}
+	for in, want := range map[string]string{
+		"add vless://uuid@1.2.3.4:443?security=tls#n failed":            "add vless://[REDACTED] failed",
+		`"ss://YWVzOnB3@h:1"`:                                           `"ss://[REDACTED]"`,
+		"Get \"https://panel.example/sub/a1b2c3d4e5f6a7b8c9?x=1\": EOF": "Get \"https://panel.example/sub/[REDACTED]?x=1\": EOF",
+		"https://very-long-panel-hostname.example/s/short":              "https://very-long-panel-hostname.example/s/short",
+	} {
+		cases[in] = want
 	}
 	for in, want := range cases {
 		if got := Redact(in); got != want {
@@ -357,5 +366,35 @@ func TestPendingCRUD(t *testing.T) {
 	}
 	if len(m.Pending()) != 1 || m.Pending()[0].ID != ids[1] {
 		t.Error("Pending mirror is out of sync")
+	}
+}
+
+// The retry loop and the UI share one queue; a report must be filed once.
+func TestConcurrentSendsFileOneIssue(t *testing.T) {
+	f, ts := newFakeGH(t)
+	defer ts.Close()
+	m, _ := newSendManager(t, ts)
+	if err := saveCapture(m.pendingDir(), buildCapture(TypeManual, "x", "", nil, nil, nil)); err != nil {
+		t.Fatal(err)
+	}
+	id := m.pendingIDs()[0]
+	start := make(chan struct{})
+	var wg sync.WaitGroup
+	for range 4 {
+		c, err := m.loadPending(id) // every sender has read the queue already
+		if err != nil {
+			t.Fatal(err)
+		}
+		wg.Go(func() {
+			<-start
+			if url, err := m.send(context.Background(), c); err != nil || url == "" {
+				t.Errorf("url = %q, err = %v", url, err)
+			}
+		})
+	}
+	close(start)
+	wg.Wait()
+	if len(f.issues) != 1 {
+		t.Fatalf("filed %d issues for one report", len(f.issues))
 	}
 }

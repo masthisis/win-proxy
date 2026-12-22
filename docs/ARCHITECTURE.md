@@ -53,6 +53,7 @@ isolation.
 | `internal/engine` | Core lifecycle: binary manager, process supervisor, config generator, REST client, stream consumers | Supervisor, Factory, Facade |
 | `internal/nettest` | Latency probes + multi-stream speed tests | — |
 | `internal/failover` | Node-health watchdog with strike/cooldown policy | — |
+| `internal/discovery` | Finds HTTP/SOCKS5 proxies on the connected networks, verifies them, saves and activates accepted ones | Injected network source |
 | `internal/platform` | Windows system proxy (registry + WinINet) and elevation | build-tag split |
 | root (`main.go`, `container.go`, `service_*.go`) | Wails wiring: window, tray, single instance, bridges | DI container, Facade |
 
@@ -127,6 +128,16 @@ selector) → probes the current node through the speed-test path → on
 `strikes` consecutive failures (outside cooldown) switches to the candidate
 with the best known latency → `failover:event`.
 
+**LAN proxy discovery** — `discovery.Manager.Run` polls the adapter list
+every 5 s (no traffic) → one worker per network → gateway on known ports →
+other devices in the /24 on known ports → gateway on ports 1024-20000 (once
+per network) → re-check every 30 s. Each open port must speak SOCKS5 or HTTP
+CONNECT and carry a real request before `discovery:changed` suggests it.
+Probes bind to the physical adapter so they stay out of our own TUN.
+Accepting runs `discovery.Connector`: save into the single "LAN proxies"
+profile → activate → start engine → select the node (the group's first entry
+is DIRECT) → test it.
+
 ## 6. Persistence layout
 
 ```
@@ -156,7 +167,11 @@ defined **once** in `internal/nr/nr.go` and mirrored in
 
 - Every manager is a mutex-guarded facade; no shared mutable state leaks.
 - One process (mihomo) is supervised by `engine.Runner` (backoff restarts,
-  crash-loop guard after 5 restarts / 2 min).
+  gives up on the 6th crash within 2 min). In TUN service mode
+  `serviceHost` applies the same guard to the service's core.
+- `engine.Manager` runs start, stop, restart, update and apply one at a time
+  under a single lifecycle lock. Stop cancels a start in progress first, so
+  it never waits for a slow download or boot.
 - Background loops (subscription scheduler, failover watchdog, core
   auto-updater, stream consumers) share one app context cancelled at
   shutdown; all of them are nil-safe and idle-cheap.

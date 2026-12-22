@@ -38,6 +38,7 @@ import (
 	"errors"
 	"fmt"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
@@ -184,33 +185,52 @@ func compileErr(err error) error {
 }
 
 // extractRules converts the script's return value to rule lines.
-func extractRules(v goja.Value) ([]string, error) {
+func extractRules(v goja.Value) (rules []string, err error) {
+	// Reading array items can run script code (getters), which may throw.
+	defer func() {
+		if r := recover(); r != nil {
+			rules, err = nil, fmt.Errorf("script result cannot be read: %v", r)
+		}
+	}()
 	if v == nil || goja.IsUndefined(v) || goja.IsNull(v) {
 		return nil, nil
 	}
-	if s, ok := v.Export().(string); ok {
-		if s == "" {
-			return nil, nil
+	rules, err = stringList(v)
+	if err != nil {
+		return nil, fmt.Errorf("script must return a string or an array of strings: %w", err)
+	}
+	return capOutput(rules)
+}
+
+// stringList reads a string or an array of strings, trimmed and without
+// blanks. It never calls Export on an object: goja would first allocate room
+// for every slot, and new Array(4e9) is cheap to write.
+func stringList(v goja.Value) ([]string, error) {
+	items := []goja.Value{v}
+	if obj, ok := v.(*goja.Object); ok {
+		if obj.ClassName() != "Array" {
+			return nil, fmt.Errorf("got %s", obj.ClassName())
 		}
-		return capOutput([]string{s})
+		n := obj.Get("length").ToInteger()
+		if n > MaxOutputRules {
+			return nil, fmt.Errorf("script emitted %d rules (max %d)", n, MaxOutputRules)
+		}
+		items = items[:0]
+		for i := range n {
+			items = append(items, obj.Get(strconv.FormatInt(i, 10)))
+		}
 	}
-	arr, ok := v.Export().([]interface{})
-	if !ok {
-		return nil, fmt.Errorf("script must return a string or an array of strings (got %T)", v.Export())
-	}
-	out := make([]string, 0, len(arr))
-	for _, item := range arr {
-		s, ok := item.(string)
+	out := make([]string, 0, len(items))
+	for _, item := range items {
+		s, ok := item.(goja.String)
 		if !ok {
-			return nil, fmt.Errorf("array items must be strings (got %T)", item)
+			return nil, errors.New("items must be strings")
 		}
-		s = strings.TrimSpace(s)
-		if s == "" {
-			continue
+		if t := strings.TrimSpace(s.String()); t != "" {
+			out = append(out, t)
 		}
-		out = append(out, s)
 	}
-	return capOutput(out)
+	return out, nil
 }
 
 // capOutput enforces the output caps.
@@ -432,6 +452,9 @@ func argString(call goja.FunctionCall, idx int, fname string) (string, error) {
 	if goja.IsUndefined(v) || goja.IsNull(v) {
 		return "", fmt.Errorf("%s: argument %d is required", fname, idx+1)
 	}
+	if _, ok := v.(*goja.Object); ok {
+		return "", fmt.Errorf("%s: argument %d must be a string", fname, idx+1)
+	}
 	switch s := v.Export().(type) {
 	case string:
 		return s, nil
@@ -452,25 +475,12 @@ func argStringSlice(v goja.Value, fname string) ([]string, error) {
 	if goja.IsUndefined(v) || goja.IsNull(v) {
 		return nil, fmt.Errorf("%s: first argument (rules) is required", fname)
 	}
-	if s, ok := v.Export().(string); ok {
-		if strings.TrimSpace(s) == "" {
-			return nil, fmt.Errorf("%s: rules must not be empty", fname)
-		}
-		return []string{s}, nil
+	out, err := stringList(v)
+	if err != nil {
+		return nil, fmt.Errorf("%s: rules must be a string or an array of strings: %w", fname, err)
 	}
-	arr, ok := v.Export().([]interface{})
-	if !ok {
-		return nil, fmt.Errorf("%s: rules must be a string or an array of strings (got %T)", fname, v.Export())
-	}
-	out := make([]string, 0, len(arr))
-	for _, item := range arr {
-		s, ok := item.(string)
-		if !ok {
-			return nil, fmt.Errorf("%s: rules must be strings (got %T)", fname, item)
-		}
-		if strings.TrimSpace(s) != "" {
-			out = append(out, s)
-		}
+	if len(out) == 0 {
+		return nil, fmt.Errorf("%s: rules must not be empty", fname)
 	}
 	return out, nil
 }

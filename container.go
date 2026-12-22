@@ -14,13 +14,16 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"sync"
 	"time"
 
 	"github.com/neurorift/neurorift/internal/appmeta"
 	"github.com/neurorift/neurorift/internal/bus"
+	"github.com/neurorift/neurorift/internal/discovery"
 	"github.com/neurorift/neurorift/internal/engine"
 	"github.com/neurorift/neurorift/internal/failover"
+	"github.com/neurorift/neurorift/internal/fsutil"
 	"github.com/neurorift/neurorift/internal/nettest"
 	"github.com/neurorift/neurorift/internal/nr"
 	"github.com/neurorift/neurorift/internal/pacserve"
@@ -100,14 +103,21 @@ type Container struct {
 	// PAC serves the loopback PAC file for proxy mode "pac" (#15);
 	// orchestration (registry, mode switching) lives in service_pac.go.
 	PAC *pacserve.Server
+	// Discovery suggests proxies found on the local network (#181);
+	// LANConnect saves and activates an accepted one.
+	Discovery  *discovery.Manager
+	LANConnect *discovery.Connector
 
 	Log     *slog.Logger
 	ring    *logRing
-	logFile *os.File
+	logFile *fsutil.RotatingFile
 
 	// Runtime handles set by main after the Wails app is created.
 	ctx context.Context
 }
+
+// maxLogBytes is the size at which neurorift.log rotates.
+const maxLogBytes = 5 << 20
 
 // NewContainer builds and connects all subsystems.
 func NewContainer() (*Container, error) {
@@ -124,7 +134,7 @@ func NewContainer() (*Container, error) {
 	// --- logging: file + in-memory ring ---------------------------------
 	ring := &logRing{cap: 500}
 	logPath := filepath.Join(paths.LogsDir, "neurorift.log")
-	logFile, err := os.OpenFile(logPath, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o644)
+	logFile, err := fsutil.OpenRotating(logPath, maxLogBytes)
 	if err != nil {
 		logFile = nil
 	}
@@ -183,14 +193,7 @@ func NewContainer() (*Container, error) {
 	)
 	// Hooks (bridges.go): leave the OS proxy usable, stop the engine, quit.
 	ups.PreQuit = func() {
-		if st, err := platform.GetSystemProxy(); err == nil && st.Enabled {
-			_ = platform.SetSystemProxy(false, "", "")
-		}
-		// PAC mode must not outlive its listener (#15): a stale
-		// AutoConfigURL would slow every request until it times out.
-		if url, err := platform.GetPACAutoconfig(); err == nil && url != "" {
-			_ = platform.SetPACAutoconfig("")
-		}
+		releaseProxy(set.Get(), logger)
 		_ = eng.Stop()
 	}
 	ups.Quit = quitApp
@@ -206,18 +209,37 @@ func NewContainer() (*Container, error) {
 	reporting.Configure(rpt)
 	// Redaction needles: the controller secret AND the GitHub token itself
 	// must never appear inside a report bundle.
-	reporting.ConfigureSecrets(set.Get().ControllerSecret, set.Get().Reporting.GithubToken)
-	// Keep the redaction needles in sync when secrets change (settings:changed
-	// is emitted by the settings manager on every Save).
-	b.Subscribe(context.Background(), nr.EventSettingsChanged, func(_ string, _ any) {
-		reporting.ConfigureSecrets(set.Get().ControllerSecret, set.Get().Reporting.GithubToken)
-	})
+	// Subscription URLs are credentials too.
+	var secretsMu sync.Mutex
+	syncSecrets := func() {
+		secretsMu.Lock()
+		defer secretsMu.Unlock()
+		s := set.Get()
+		secrets := []string{s.ControllerSecret, s.Reporting.GithubToken}
+		for _, p := range profs.List() {
+			if strings.Contains(p.Source, "://") {
+				secrets = append(secrets, p.Source)
+			}
+		}
+		reporting.ConfigureSecrets(secrets...)
+	}
+	syncSecrets()
+	// In the background: the profile manager emits while holding its lock,
+	// and handlers run synchronously.
+	resync := func(string, any) { go syncSecrets() }
+	b.Subscribe(context.Background(), nr.EventSettingsChanged, resync)
+	b.Subscribe(context.Background(), nr.EventProfilesList, resync)
+
+	disc := discovery.NewManager(set, b, logger)
+	lanConnect := &discovery.Connector{Discovery: disc, Profiles: profs, Engine: eng, NetTest: nt}
+	disc.Usage = lanConnect.Usage
 
 	pacSrv := pacserve.New(logger)
 	c := &Container{
 		Paths: paths, Bus: b, Settings: set, Profiles: profs,
 		Engine: eng, NetTest: nt, History: hist, Watchdog: wd,
 		Updates: ups, Reports: rpt, ProxyGuard: pg, PAC: pacSrv,
+		Discovery: disc, LANConnect: lanConnect,
 		Log: logger, ring: ring, logFile: logFile,
 	}
 	// PAC restore (#15): the listener + AutoConfigURL must exist before
@@ -229,6 +251,21 @@ func NewContainer() (*Container, error) {
 		}
 	}
 	return c, nil
+}
+
+// releaseProxy removes our system proxy or PAC URL and puts the user's own
+// settings back (#189). Neither may outlive us: they point at our ports.
+func (c *Container) releaseProxy() { releaseProxy(c.Settings.Get(), c.Log) }
+
+func releaseProxy(s settings.Settings, log *slog.Logger) {
+	if err := platform.SetSystemProxy(false, proxyServer(s), ""); err != nil {
+		log.Warn("could not release the system proxy", "err", err)
+	}
+}
+
+// proxyServer is the address our system proxy points at.
+func proxyServer(s settings.Settings) string {
+	return fmt.Sprintf("127.0.0.1:%d", s.Ports.Mixed)
 }
 
 // Close releases resources.
@@ -291,6 +328,7 @@ func (c *Container) StartBackground(parent context.Context) context.CancelFunc {
 	go c.Updates.Run(ctx)
 	go c.Reports.Run(ctx)
 	go c.ProxyGuard.Run(ctx)
+	go c.Discovery.Run(ctx)
 
 	// Auto-connect: start the engine with the last active profile.
 	if c.Settings.Get().AutoConnect {

@@ -25,7 +25,7 @@ a bound signature changes.
 | `Stop()` / `Restart()` | – | |
 | `RefreshGeoData()` | – | #106: deletes geodata files + restarts core (re-downloads from the configured mirror) |
 | `CheckUpdate()` | `CoreUpdateInfo` | {current, latest, hasUpdate, channel} |
-| `UpdateNow()` | – | stops core, installs, restarts |
+| `UpdateNow()` | – | downloads and probes the new core first, then swaps it in; a failed update keeps the old core. A stopped engine stays stopped (#184) |
 | `SetChannel(channel)` | `CoreUpdateInfo` | "stable" \| "alpha" |
 
 ### ProxyService (`proxyservice`)
@@ -49,7 +49,7 @@ a bound signature changes.
 | `AddFromText(text, name)` | `Profile` | parsed content (links/clash yaml) |
 | `ImportFromClipboard()` | `Profile` | |
 | `AddFromFile(path)` | `Profile` | accepts Clash YAML, sing-box JSON, wg-quick .conf AND QR images (PNG/JPEG — payload decoded and imported, #102) |
-| `Update(id)` | `Profile` | refresh + hot-apply |
+| `Update(id)` | `Profile` | refresh + hot-apply; `kind` follows the source when it switches between share links and Clash YAML (#187) |
 | `Remove(id)` | – | removes files; reverts engine if active |
 | `SetActive(id)` | – | hot-applies the profile |
 | `Rename(id, name)` / `SetInterval(id, hours)` | – | 0 hours = manual |
@@ -96,7 +96,7 @@ a bound signature changes.
 | `SetSystemProxy(enabled)` | – | LEGACY (#47): points WinINet at mixed port. Superseded by `SetProxyMode` (#15) — the UI no longer calls it; kept for compatibility |
 | `GetProxyGuardStatus()` | `proxyguard.Status` | `{armed, expectedOn, reappliedToday, lastReplay, lastAction?}` (#47) |
 | `GetProxyMode()` | `ProxyModeState` | OS proxy mode (#15): `{mode: "off"\|"system"\|"pac"\|""` (legacy), `pacPort` (actual listener port, 0=idle), `pacUrl` (AutoConfigURL when serving)} |
-| `SetProxyMode(mode)` | – | validates, persists `proxyMode` THEN applies: system → static proxy (+clears AutoConfigURL); pac → loopback PAC listener + AutoConfigURL (+clears ProxyEnable); off → both cleared. Emits `proxy:mode`. Exactly one OS switch is ever active |
+| `SetProxyMode(mode)` | – | validates, persists `proxyMode` THEN applies: system → static proxy (+clears AutoConfigURL); pac → loopback PAC listener + AutoConfigURL (+clears ProxyEnable); off → the user's own proxy and PAC settings are put back (#189). Emits `proxy:mode`. Exactly one OS switch is ever active |
 | `GetPACScript()` | `string` | user PAC body; `""` = built-in default (private ranges DIRECT, rest via mixed port) |
 | `SavePACScript(script)` | – | persists + hot-reloads the served PAC file; `""` resets to default; rejects scripts without `FindProxyForURL` and bodies >64 KiB |
 | `IsElevated()` | `bool` | TUN requires elevation |
@@ -152,12 +152,12 @@ and points WinINet at it via the per-user `AutoConfigURL` registry value — no 
 Invariants:
 
 - exactly one OS switch active at any time: enabling PAC clears `ProxyEnable`,
-  enabling the static proxy clears `AutoConfigURL`, `off` clears both;
+  enabling the static proxy clears `AutoConfigURL`, `off` puts back what the user had before (#189);
 - the proxy guard only guards system mode; in PAC mode it never applies
   the static proxy (including the `systemProxyOnStart` restore);
 - a busy configured port falls back to an ephemeral listener port for the
   session (logged; the configured value is never overwritten);
-- shutdown clears the AutoConfigURL so no request pays the dead-listener
+- shutdown removes our AutoConfigURL, never someone else's, so no request pays the dead-listener
   timeout after NeuroRift exits; the next launch restores PAC when
   `proxyMode == "pac"` before the window shows.
 
@@ -166,7 +166,7 @@ Invariants:
 | --- | --- | --- |
 | `Status()` | `selfupdate.Status` | {state, current, latest, detail?, percent, notesUrl?, installed, notify?} |
 | `CheckForUpdate()` | `selfupdate.Status` | manual check (no toast flag); stable = /releases/latest redirect, prereleases = releases.atom — never api.github.com |
-| `DownloadUpdate()` | – | async start; progress via `app:update` (state `downloading`); verifies SHA256 against `checksums-windows-x64.txt` (mismatch discards the download) |
+| `DownloadUpdate()` | – | async start; progress via `app:update` (state `downloading`); verifies SHA256 against `checksums-all-platforms.txt`, then `checksums-windows-x64.txt` (#191). A mismatch discards the download; if neither can be reached the update is still offered, with `unverified: true` |
 | `InstallAndRestart()` | – | requires state `ready` + installed copy; runs the setup exe `/S /update` (UAC prompt unless elevated), stops the engine, restores the OS proxy and quits; portable copies open the releases page instead |
 | `OpenReleaseNotes(tag?)` | – | opens the release page in the browser |
 
@@ -199,7 +199,7 @@ stays in the local bundle file.
 | Method | Returns | Notes |
 | --- | --- | --- |
 | `ExportBackup()` | `BackupExportResult` | `{path, profiles, bytes}` — writes `<data>/backups/neurorift-backup-YYYYMMDD-HHMMSS.nrbackup` atomically: the full settings document + every profile with its materialized content |
-| `ImportBackup()` | `RestoreReport` | `{profiles, skipped?, activeId}` — native `.nrbackup`/`.json` dialog, full-replace restore applied IN PLACE (no restart): settings via the validated Replace pipeline, profiles re-decoded through DecodeContent (P2 sanitize + dedupe); broken entries skipped and reported; `null` when cancelled |
+| `ImportBackup()` | `RestoreReport` | `{profiles, skipped?, activeId}` — native `.nrbackup`/`.json` dialog, full-replace restore applied IN PLACE (no restart): settings via the validated Replace pipeline, profiles re-decoded through DecodeContent (P2 sanitize + dedupe); broken entries skipped and reported, a backup with no readable profile is refused before anything changes (#187); `null` when cancelled |
 | `OpenBackupsFolder()` | – | reveals the managed backups directory |
 
 #### .nrbackup document (v1)
@@ -226,6 +226,18 @@ storage the manual override editor uses; the generator emits them as
 `GEOIP,<CC>,<target>` above the catch-all (mihomo lowercases payloads
 internally — codes are matched case-insensitively end-to-end).
 
+### DiscoveryService (`discoveryservice`) — proxies on the local network (#181)
+| Method | Returns | Notes |
+| --- | --- | --- |
+| `List()` | `State` | `{scanning, proxies: Proxy[]}`, best first |
+| `ScanNow()` | `State` | full scan of every connected network, also when automatic discovery is off; can take over a minute |
+| `Add(id, username, password, connect)` | `{node, connected, latencyMs}` | checks the proxy (and login), saves it in the "LAN proxies" profile; `connect` also activates it, starts the engine, selects the node and tests it. Rejects with the failing step |
+| `Dismiss(id)` | — | hides the suggestion on this network until restart |
+
+`Proxy`: `{id: "ip:port", ip, port, socks, http, needsAuth, verified, latencyMs,
+gateway, network, saved, inUse, suggest}`. `verified` means a real request to
+`test.url` went through it; only entries with `suggest` belong in the banner.
+
 ## Events (backend → frontend; payloads arrive as `ev.data`)
 
 | Event | Payload |
@@ -246,8 +258,10 @@ internally — codes are matched case-insensitively end-to-end).
 | `groups:refresh` | `string` reason — config hot-reloaded; re-fetch groups + mode (#40) |
 | `app:update` | `selfupdate.Status` — see UpdateService; `notify=true` → toast once per version |
 | `core:crashloop` | `string` detail — crash-loop guard engaged (#36, also drives auto-reporting) |
+| `core:safemode` | `string` — the core's parse error; the active profile was rejected and the engine runs without it (#184) |
 | `reports:changed` | `null` — the pending report set changed; re-fetch `ReportService.Pending()` |
 | `proxyguard:event` | `proxyguard.Status` — guard acted: `reapplied` / `killswitch` / `applied-on-start` (#47) |
+| `discovery:changed` | `discovery.State` — LAN proxies found, lost or re-checked; scan started or ended (#181) |
 | `proxy:mode` | `ProxyModeState` — OS proxy mode changed (#15); tray radios + Settings card + TitleBar re-sync |
 | `tray:sysproxy` | `bool` (tray-originated toggle; retired by #15 — `proxy:mode` replaces it) |
 | `tray:mode` | `string` (tray-originated mode switch) |
@@ -321,6 +335,8 @@ ui: {theme: "dark"|"light"|"system" (default dark), layout: "compact"|"desktop"
           (default compact)} — shell appearance (#123); frontend-only, never
           triggers a core restart/reload
 proxyGuard: {enable (default false), intervalSec (3..300, default 10), killSwitch (default false)} (#47)
+discovery: {disabled (default false)} — automatic LAN proxy discovery (#181);
+          inverted so that older documents load as "on"
 updates: {autoCheck (default true), includePrerelease (default false)}
 reporting: {enable (default true), githubToken} — token stored locally only (#36)
 window: {width, height, x, y, maximised, set} — persisted geometry (#44)

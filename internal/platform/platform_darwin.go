@@ -14,7 +14,6 @@ package platform
 import (
 	"bytes"
 	"context"
-	"errors"
 	"fmt"
 	"net"
 	"os"
@@ -64,45 +63,13 @@ func networkServices() ([]string, error) {
 	return svcs, nil
 }
 
-func setSystemProxy(enabled bool, server, bypass string) error {
-	if !toolExists(networksetup) {
-		if !enabled {
-			return nil
-		}
-		return errors.New("networksetup unavailable")
-	}
-	return leaseSetSystemProxy(&networksetupProxy{}, enabled, server, bypass)
-}
+const noProxyBackend = "networksetup unavailable"
 
-func getSystemProxy() (SysProxyState, error) {
-	if !toolExists(networksetup) {
-		return SysProxyState{}, nil
+func osProxy() proxyBackend {
+	if toolExists(networksetup) {
+		return &networksetupProxy{}
 	}
-	return (&networksetupProxy{}).get()
-}
-
-func setPACAutoconfig(url string) error {
-	if !toolExists(networksetup) {
-		if url == "" {
-			return nil
-		}
-		return errors.New("networksetup unavailable")
-	}
-	return (&networksetupProxy{}).pacSet(url)
-}
-
-func getPACAutoconfig() (string, error) {
-	if !toolExists(networksetup) {
-		return "", nil
-	}
-	return (&networksetupProxy{}).pacGet()
-}
-
-func recoverSystemProxy() error {
-	if !toolExists(networksetup) {
-		return nil
-	}
-	return leaseRecover(&networksetupProxy{})
+	return nil
 }
 
 func toolExists(path string) bool {

@@ -1,4 +1,79 @@
 # Changelog
+## v3.1.2 — your profiles, settings and proxy stay yours
+
+### Fixed: profiles and settings could be lost (#187)
+
+- Restoring a backup onto the same install no longer deletes the profiles it
+  just restored.
+- A backup without a single readable profile is refused. It used to empty
+  your profile list.
+- A subscription that switches between share links and Clash YAML now updates
+  correctly. It used to end up empty, or not update at all.
+- Two settings changes at the same moment no longer undo each other, and a
+  change that can't be saved is no longer half applied.
+- Backup restore checks its input more strictly.
+
+### Fixed: quitting could remove proxy settings that weren't ours (#189)
+
+- Quitting or switching the proxy off only removes what NeuroRift set. A
+  company proxy, another app's proxy or a PAC URL stays as it is.
+- If you had your own PAC URL, it comes back when NeuroRift's proxy goes off.
+- After a port change NeuroRift still recognises its own proxy, so it is no
+  longer left behind.
+
+### Fixed: app updates are now really checked (#191)
+
+- The updater looked for a checksum file that releases don't publish, so the
+  check never ran. It now uses the published one.
+- If the checksum can't be reached, you can still install, and Settings says
+  clearly that the update wasn't verified.
+
+### Fixed: smaller bugs (#193)
+
+- Failover keeps working after you switch to a profile with other groups.
+- Speed tests and failover checks no longer disturb each other.
+- Your custom subscription headers and the subscription address are no longer
+  passed on when a panel redirects to another server.
+- Problem reports are sent once, and share links and subscription addresses
+  are removed from them.
+- A rule script can no longer use up all memory with a huge array.
+- Ctrl+U on the Profiles page updates once, however often you opened it.
+- The log file is limited to 5 MB, plus one older file.
+
+## v3.1.1 — the engine stays up through updates and crashes
+
+### Fixed: the engine could stop, or claim to run when it didn't (#184)
+
+- **Core updates work on Windows again.** Every download failed to unpack.
+- **A failed core update no longer takes you offline.** The new core is
+  downloaded and tested before the old one is stopped, and the old one comes
+  back if the new one won't start.
+- An update check never offers an older core when GitHub is unreachable.
+- When the core keeps crashing, NeuroRift now gives up and says so. It used
+  to show "running" while the system proxy pointed at a dead port.
+- Stop works at once, even while the engine is still starting.
+- Safe mode keeps its traffic and connection data, and the dashboard tells
+  you that your profile was rejected.
+
+## v3.1.0 — finds proxies on your network
+
+### Added: LAN proxy discovery (#181)
+
+Running v2rayNG, NekoBox, Hiddify or another proxy app on your phone? Join
+its hotspot (or the same Wi-Fi) and NeuroRift finds the proxy and offers
+**Add and connect**. No more typing IP addresses and ports.
+
+- Turn on LAN sharing in the phone app first (v2rayNG: "Allow connections
+  from the LAN"). It is off by default.
+- Finds SOCKS5, HTTP and mixed proxies, including custom ports from 1024 to
+  20000 on the hotspot device. Other devices are checked on common ports.
+- Suggests a proxy only after a real request worked through it, or when it
+  asks for a password.
+- Found proxies share one "LAN proxies" profile (newest five).
+- Profiles → **Scan network** scans on demand. Settings has a switch to turn
+  automatic scanning off.
+- HTTP-only proxies carry TCP only and are marked that way.
+
 ## v3.0.1 — hotfix: panels can no longer crash-loop the engine + full factory reset
 
 ### Fixed: "Parse config error: 'http-opts.headers[User-Agent]' is not a slice" (crash-loop, user report 2026-12-21)

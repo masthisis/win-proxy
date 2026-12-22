@@ -6,32 +6,13 @@
 package platform
 
 import (
-	"errors"
 	"os"
 	"os/exec"
 )
 
-func setSystemProxy(enabled bool, server, bypass string) error {
-	if !enabled {
-		return nil
-	}
-	return errors.New("system proxy is not supported on this platform")
-}
+const noProxyBackend = "system proxy is not supported on this platform"
 
-func getSystemProxy() (SysProxyState, error) {
-	return SysProxyState{}, nil
-}
-
-func setPACAutoconfig(url string) error {
-	if url == "" {
-		return nil
-	}
-	return errors.New("PAC mode is not supported on this platform")
-}
-
-func getPACAutoconfig() (string, error) {
-	return "", nil
-}
+func osProxy() proxyBackend { return nil }
 
 func isElevated() bool { return false }
 
@@ -40,7 +21,5 @@ func assignKillOnCloseJob(p *os.Process) (func(), error) {
 }
 
 func killStaleCores(roots ...string) int { return 0 }
-
-func recoverSystemProxy() error { return nil }
 
 func prepareSpawn(*exec.Cmd) {}

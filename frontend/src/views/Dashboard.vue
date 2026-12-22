@@ -1,6 +1,6 @@
 <script setup lang="ts">
 /** Dashboard: mode switcher, group panels with node chips, engine empty state. */
-import { computed, onMounted, ref } from "vue";
+import { computed, onMounted, onUnmounted, ref } from "vue";
 import * as Proxy from "../../bindings/github.com/neurorift/neurorift/proxyservice.js";
 import * as Profile from "../../bindings/github.com/neurorift/neurorift/profileservice.js";
 import * as Settings from "../../bindings/github.com/neurorift/neurorift/settingsservice.js";
@@ -23,6 +23,10 @@ const MODES = ["rule", "global", "direct"] as const;
 onMounted(() => {
   window.addEventListener("click", closeMenu);
   window.addEventListener("resize", closeMenu);
+});
+onUnmounted(() => {
+  window.removeEventListener("click", closeMenu);
+  window.removeEventListener("resize", closeMenu);
 });
 
 const modeBusy = ref(false);
@@ -261,6 +265,11 @@ async function selectNode(g: GroupUI, node: NodeUI): Promise<void> {
     </div>
 
     <template v-else>
+      <!-- A running engine only carries a detail in safe mode (#184). -->
+      <div v-if="store.engineStatus?.state === 'running' && store.engineStatus.detail" class="error-box" :title="store.engineStatus.detail">
+        <IconWarn :size="15" />
+        <span>{{ t("dash.safeMode") }}</span>
+      </div>
       <!-- Hero connect card (#123 Stitch design): power, active node,
            live rates, routing mode, test-all. -->
       <section class="hero-card" aria-label="Connection status">

@@ -10,6 +10,7 @@ package platform
 import (
 	"os"
 	"os/exec"
+	"strings"
 )
 
 // SysProxyState reports whether the OS-level HTTP proxy points at us.
@@ -19,8 +20,10 @@ type SysProxyState struct {
 	Bypass  string `json:"bypass"`
 }
 
-// SetSystemProxy enables/disables the OS HTTP proxy pointing at
-// server ("127.0.0.1:7897") with the given bypass list.
+// SetSystemProxy points the OS proxy at server ("127.0.0.1:7897") with the
+// given bypass list and switches any PAC URL off. enabled=false releases
+// whatever we hold, static proxy or PAC, and puts the user's own settings
+// back; settings that are not ours stay untouched (#189).
 func SetSystemProxy(enabled bool, server, bypass string) error {
 	return setSystemProxy(enabled, server, bypass)
 }
@@ -28,19 +31,23 @@ func SetSystemProxy(enabled bool, server, bypass string) error {
 // GetSystemProxy reads the current OS proxy settings.
 func GetSystemProxy() (SysProxyState, error) { return getSystemProxy() }
 
-// SetPACAutoconfig sets (url != "") or clears ("" ) the per-user WinINet
-// AutoConfigURL — the PAC counterpart of SetSystemProxy (issue #15).
-// Per-user registry, no elevation required.
+// SetPACAutoconfig points the OS at our PAC file and switches the static
+// proxy off — the PAC counterpart of SetSystemProxy (issue #15). Release it
+// with SetSystemProxy(false, …). Per-user, no elevation required.
 func SetPACAutoconfig(url string) error { return setPACAutoconfig(url) }
-
-// GetPACAutoconfig reads the current AutoConfigURL ("" when unset).
-func GetPACAutoconfig() (string, error) { return getPACAutoconfig() }
 
 // KillStaleCores terminates mihomo.exe processes launched from any of the
 // given directories (app data root, core dir, install dir) — orphaned
 // cores from a crashed session hold the ports and poison the next start.
 // Returns the number of processes killed. No-op off Windows.
 func KillStaleCores(roots ...string) int { return killStaleCores(roots...) }
+
+// isCoreExeName reports whether a Windows image name is one of our core
+// binaries: the plain build or the "-compatible" one, which is also the name
+// the bundled core is installed under.
+func isCoreExeName(name string) bool {
+	return strings.EqualFold(name, "mihomo.exe") || strings.EqualFold(name, "mihomo-compatible.exe")
+}
 
 // RecoverSystemProxy restores the user's original proxy settings when the
 // previous session died while OUR proxy was enabled (crash, force-kill):

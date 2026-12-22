@@ -9,7 +9,7 @@ package platform
 // ports: the freshly launched core fails to bind, crash-loops, and the app
 // looks randomly broken (or worse, "healthy" while talking to the stale
 // core's controller). Before the engine spawns a new core we sweep the
-// process list and terminate every mihomo.exe whose executable image lives
+// process list and terminate every core (isCoreExeName) whose executable image lives
 // under one of OUR directories — the app data root, the core dir, or the
 // install dir. Foreign mihomo installations (other GUIs install their own
 // copies elsewhere) are never touched.
@@ -23,7 +23,7 @@ import (
 	"golang.org/x/sys/windows"
 )
 
-// killStaleCores terminates mihomo.exe processes launched from any of the
+// killStaleCores terminates core processes launched from any of the
 // given roots and returns how many were killed. Safe to call when nothing
 // is running (it then kills nothing).
 func killStaleCores(roots ...string) int {
@@ -56,7 +56,7 @@ func killStaleCores(roots ...string) int {
 	for err == nil {
 		pid := entry.ProcessID
 		exe := windows.UTF16ToString(entry.ExeFile[:])
-		if pid != 0 && pid != selfPID && strings.EqualFold(exe, "mihomo.exe") {
+		if pid != 0 && pid != selfPID && isCoreExeName(exe) {
 			if path := processImagePath(pid); path != "" && underAnyRoot(path, normalized) {
 				if ph, err := windows.OpenProcess(windows.PROCESS_TERMINATE, false, pid); err == nil {
 					if err := windows.TerminateProcess(ph, 1); err == nil {

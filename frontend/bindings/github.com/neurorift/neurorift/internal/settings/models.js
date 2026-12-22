@@ -170,6 +170,40 @@ export class DNS {
 }
 
 /**
+ * Discovery configures the search for proxies on the local network (#181).
+ */
+export class Discovery {
+    /**
+     * Creates a new Discovery instance.
+     * @param {Partial<Discovery>} [$$source = {}] - The source object to create the Discovery.
+     */
+    constructor($$source = {}) {
+        if (!("disabled" in $$source)) {
+            /**
+             * Disabled turns automatic scanning off. The flag is inverted on
+             * purpose: documents written before #181 load as "on", and a saved
+             * "off" can never be mistaken for a missing block.
+             * @member
+             * @type {boolean}
+             */
+            this["disabled"] = false;
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new Discovery instance from a string or object.
+     * @param {any} [$$source = {}]
+     * @returns {Discovery}
+     */
+    static createFrom($$source = {}) {
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        return new Discovery(/** @type {Partial<Discovery>} */($$parsedSource));
+    }
+}
+
+/**
  * Failover configures the automatic node-switching watchdog.
  */
 export class Failover {
@@ -1514,6 +1548,14 @@ export class Settings {
              */
             this["updates"] = (new Updates());
         }
+        if (!("discovery" in $$source)) {
+            /**
+             * LAN proxy discovery (#181)
+             * @member
+             * @type {Discovery}
+             */
+            this["discovery"] = (new Discovery());
+        }
         if (!("reporting" in $$source)) {
             /**
              * @member
@@ -1617,12 +1659,13 @@ export class Settings {
         const $$createField27_0 = $$createType27;
         const $$createField28_0 = $$createType28;
         const $$createField29_0 = $$createType29;
-        const $$createField31_0 = $$createType0;
-        const $$createField32_0 = $$createType30;
-        const $$createField33_0 = $$createType32;
+        const $$createField30_0 = $$createType30;
+        const $$createField32_0 = $$createType0;
+        const $$createField33_0 = $$createType31;
         const $$createField34_0 = $$createType33;
-        const $$createField35_0 = $$createType35;
+        const $$createField35_0 = $$createType34;
         const $$createField36_0 = $$createType36;
+        const $$createField37_0 = $$createType37;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("ports" in $$parsedSource) {
             $$parsedSource["ports"] = $$createField7_0($$parsedSource["ports"]);
@@ -1684,29 +1727,32 @@ export class Settings {
         if ("updates" in $$parsedSource) {
             $$parsedSource["updates"] = $$createField27_0($$parsedSource["updates"]);
         }
+        if ("discovery" in $$parsedSource) {
+            $$parsedSource["discovery"] = $$createField28_0($$parsedSource["discovery"]);
+        }
         if ("reporting" in $$parsedSource) {
-            $$parsedSource["reporting"] = $$createField28_0($$parsedSource["reporting"]);
+            $$parsedSource["reporting"] = $$createField29_0($$parsedSource["reporting"]);
         }
         if ("window" in $$parsedSource) {
-            $$parsedSource["window"] = $$createField29_0($$parsedSource["window"]);
+            $$parsedSource["window"] = $$createField30_0($$parsedSource["window"]);
         }
         if ("bypassDomains" in $$parsedSource) {
-            $$parsedSource["bypassDomains"] = $$createField31_0($$parsedSource["bypassDomains"]);
+            $$parsedSource["bypassDomains"] = $$createField32_0($$parsedSource["bypassDomains"]);
         }
         if ("lan" in $$parsedSource) {
-            $$parsedSource["lan"] = $$createField32_0($$parsedSource["lan"]);
+            $$parsedSource["lan"] = $$createField33_0($$parsedSource["lan"]);
         }
         if ("ruleProviders" in $$parsedSource) {
-            $$parsedSource["ruleProviders"] = $$createField33_0($$parsedSource["ruleProviders"]);
+            $$parsedSource["ruleProviders"] = $$createField34_0($$parsedSource["ruleProviders"]);
         }
         if ("hotkeys" in $$parsedSource) {
-            $$parsedSource["hotkeys"] = $$createField34_0($$parsedSource["hotkeys"]);
+            $$parsedSource["hotkeys"] = $$createField35_0($$parsedSource["hotkeys"]);
         }
         if ("schedule" in $$parsedSource) {
-            $$parsedSource["schedule"] = $$createField35_0($$parsedSource["schedule"]);
+            $$parsedSource["schedule"] = $$createField36_0($$parsedSource["schedule"]);
         }
         if ("urlScheme" in $$parsedSource) {
-            $$parsedSource["urlScheme"] = $$createField36_0($$parsedSource["urlScheme"]);
+            $$parsedSource["urlScheme"] = $$createField37_0($$parsedSource["urlScheme"]);
         }
         return new Settings(/** @type {Partial<Settings>} */($$parsedSource));
     }
@@ -2210,12 +2256,13 @@ const $$createType24 = Geo.createFrom;
 const $$createType25 = UI.createFrom;
 const $$createType26 = ProxyGuard.createFrom;
 const $$createType27 = Updates.createFrom;
-const $$createType28 = Reporting.createFrom;
-const $$createType29 = WindowGeometry.createFrom;
-const $$createType30 = LAN.createFrom;
-const $$createType31 = RuleProvider.createFrom;
-const $$createType32 = $Create.Array($$createType31);
-const $$createType33 = Hotkeys.createFrom;
-const $$createType34 = ScheduleRule.createFrom;
-const $$createType35 = $Create.Array($$createType34);
-const $$createType36 = URLScheme.createFrom;
+const $$createType28 = Discovery.createFrom;
+const $$createType29 = Reporting.createFrom;
+const $$createType30 = WindowGeometry.createFrom;
+const $$createType31 = LAN.createFrom;
+const $$createType32 = RuleProvider.createFrom;
+const $$createType33 = $Create.Array($$createType32);
+const $$createType34 = Hotkeys.createFrom;
+const $$createType35 = ScheduleRule.createFrom;
+const $$createType36 = $Create.Array($$createType35);
+const $$createType37 = URLScheme.createFrom;

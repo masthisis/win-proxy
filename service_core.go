@@ -9,6 +9,7 @@ import (
 	"context"
 
 	"github.com/neurorift/neurorift/internal/engine"
+	"github.com/neurorift/neurorift/internal/settings"
 )
 
 // CoreService manages the mihomo engine.
@@ -61,12 +62,10 @@ func (s *CoreService) UpdateNow() error { return s.c.Engine.UpdateCore(context.B
 // SetChannel switches the core release channel ("stable" or "alpha") and
 // checks for an update immediately.
 func (s *CoreService) SetChannel(channel string) (*CoreUpdateInfo, error) {
-	next := s.c.Settings.Get()
 	if channel != "alpha" {
 		channel = "stable"
 	}
-	next.Core.Channel = channel
-	if _, err := s.c.Settings.Replace(next); err != nil {
+	if _, _, err := s.c.Settings.Update(func(cur *settings.Settings) { cur.Core.Channel = channel }); err != nil {
 		return nil, err
 	}
 	return s.CheckUpdate()

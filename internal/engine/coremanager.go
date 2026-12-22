@@ -14,6 +14,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/neurorift/neurorift/internal/ghfetch"
@@ -38,6 +39,13 @@ type CoreManager struct {
 	GhProxyPrefix func() string
 	// Progress receives download updates (may be nil).
 	Progress func(percent float64, detail string)
+
+	// installMu serializes first installs so two callers do not download the
+	// core twice. The Manager may hold its lifecycle lock while waiting for
+	// it, so never take the lifecycle lock while holding it.
+	installMu sync.Mutex
+	// swapMu guards the short file swap of activate; a leaf lock.
+	swapMu sync.Mutex
 }
 
 // CoreMeta is the persisted state of the installed core.
@@ -174,6 +182,17 @@ func (c *CoreManager) resolveLatestTagAt(ctx context.Context, latestURL string) 
 // prereleases requires it), falling back to stable when it is
 // unreachable. As a last resort the pinned fallbackKnownTag is used.
 func (c *CoreManager) FetchRelease(ctx context.Context, channel string) (*Release, error) {
+	rel, err := c.latestRelease(ctx, channel)
+	if err != nil {
+		return stableRelease(fallbackKnownTag), nil
+	}
+	return rel, nil
+}
+
+// latestRelease is FetchRelease without the pinned fallback: updates must
+// never mistake "GitHub is unreachable" for "the pinned tag is the newest
+// release", which would downgrade a newer core.
+func (c *CoreManager) latestRelease(ctx context.Context, channel string) (*Release, error) {
 	if channel == "alpha" {
 		if rel, err := c.fetchReleaseAPI(ctx, true); err == nil {
 			return rel, nil
@@ -182,8 +201,12 @@ func (c *CoreManager) FetchRelease(ctx context.Context, channel string) (*Releas
 	}
 	tag, err := c.resolveLatestTag(ctx)
 	if err != nil {
-		tag = fallbackKnownTag
+		return nil, err
 	}
+	return stableRelease(tag), nil
+}
+
+func stableRelease(tag string) *Release {
 	return &Release{
 		Tag: tag,
 		Pre: false,
@@ -191,7 +214,7 @@ func (c *CoreManager) FetchRelease(ctx context.Context, channel string) (*Releas
 			AssetName(tag, false): downloadURLFor(tag, false),
 			AssetName(tag, true):  downloadURLFor(tag, true),
 		},
-	}, nil
+	}
 }
 
 // fetchReleaseAPI is the legacy GitHub-API path, kept only for the alpha
@@ -268,33 +291,27 @@ func bundledCorePath() string {
 
 // installBundled activates the bundled core binary: stage → verify it
 // actually runs → swap in atomically → persist meta.
-func (c *CoreManager) installBundled(src string) (string, error) {
-	if err := os.MkdirAll(c.CoreDir, 0o755); err != nil {
-		return "", err
-	}
-	// The bundled build is the compatible variant (runs on every x64 CPU).
-	dst := c.BinaryPath(true)
-	staged := dst + ".new"
+func (c *CoreManager) installBundled(ctx context.Context, src string) (string, error) {
 	data, err := os.ReadFile(src)
 	if err != nil {
 		return "", fmt.Errorf("read bundled core: %w", err)
 	}
-	if err := os.WriteFile(staged, data, 0o755); err != nil {
+	staged, err := c.writeStaged(data)
+	if err != nil {
 		return "", err
 	}
-	ver, err := probeVersion(staged)
+	ver, err := probeVersion(ctx, staged)
 	if err != nil {
 		_ = os.Remove(staged)
 		return "", fmt.Errorf("bundled core failed self-check: %w", err)
 	}
-	if fileExists(dst) {
-		_ = os.Remove(dst + ".old")
-		_ = os.Rename(dst, dst+".old")
-	}
-	if err := os.Rename(staged, dst); err != nil {
+	// The bundled build is the compatible variant (runs on every x64 CPU).
+	dst := c.BinaryPath(true)
+	if _, err := c.activate(&stagedCore{path: staged, dst: dst, meta: CoreMeta{
+		Version: ver, Channel: "stable", Compatible: true, InstalledAt: time.Now(),
+	}}); err != nil {
 		return "", err
 	}
-	c.saveMeta(CoreMeta{Version: ver, Channel: "stable", Compatible: true, InstalledAt: time.Now()})
 	if c.Progress != nil {
 		c.Progress(100, fmt.Sprintf("installed bundled mihomo %s (offline)", ver))
 	}
@@ -312,16 +329,24 @@ func (c *CoreManager) EnsureInstalled(ctx context.Context, channel string) (stri
 			return p, nil
 		}
 	}
+	c.installMu.Lock()
+	defer c.installMu.Unlock()
+	// Another caller may have finished the install while we waited.
+	if meta = c.LoadMeta(); meta.Version != "" {
+		if p := c.BinaryPath(meta.Compatible); fileExists(p) {
+			return p, nil
+		}
+	}
 	if src := bundledCorePath(); src != "" && fileExists(src) {
-		if p, err := c.installBundled(src); err == nil {
+		if p, err := c.installBundled(ctx, src); err == nil {
 			return p, nil
 		}
 		// A broken bundled copy should not block the download path.
 	}
-	if err := c.Install(ctx, channel, false); err != nil {
+	if err := c.install(ctx, channel, false); err != nil {
 		// First attempt failed; on windows try the compatible asset.
 		if runtime.GOOS == "windows" {
-			if err2 := c.Install(ctx, channel, true); err2 == nil {
+			if err2 := c.install(ctx, channel, true); err2 == nil {
 				return c.BinaryPath(true), nil
 			}
 		}
@@ -330,18 +355,43 @@ func (c *CoreManager) EnsureInstalled(ctx context.Context, channel string) (stri
 	return c.BinaryPath(false), nil
 }
 
-// Install downloads and activates the newest release for the channel.
-func (c *CoreManager) Install(ctx context.Context, channel string, compatible bool) error {
+// install downloads and activates the newest release for the channel
+// (installMu held).
+func (c *CoreManager) install(ctx context.Context, channel string, compatible bool) error {
 	rel, err := c.FetchRelease(ctx, channel)
 	if err != nil {
 		return err
 	}
-	return c.InstallRelease(ctx, rel, compatible)
+	return c.installRelease(ctx, rel, compatible)
 }
 
-// InstallRelease installs a specific already-resolved release. Split from
-// Install so tests (and offline setups) can pin an exact release.
+// InstallRelease installs a specific already-resolved release, so tests (and
+// offline setups) can pin an exact release.
 func (c *CoreManager) InstallRelease(ctx context.Context, rel *Release, compatible bool) error {
+	c.installMu.Lock()
+	defer c.installMu.Unlock()
+	return c.installRelease(ctx, rel, compatible)
+}
+
+func (c *CoreManager) installRelease(ctx context.Context, rel *Release, compatible bool) error {
+	st, err := c.stage(ctx, rel, compatible)
+	if err != nil {
+		return err
+	}
+	_, err = c.activate(st)
+	return err
+}
+
+// stagedCore is a downloaded core that passed its self-check but is not
+// active yet.
+type stagedCore struct {
+	path, dst string
+	meta      CoreMeta
+}
+
+// stage downloads, extracts and self-checks a release without touching the
+// active core, so a failed download never costs the user a running tunnel.
+func (c *CoreManager) stage(ctx context.Context, rel *Release, compatible bool) (*stagedCore, error) {
 	asset := AssetName(rel.Tag, compatible)
 	dlURL, ok := rel.Assets[asset]
 	if !ok {
@@ -349,7 +399,7 @@ func (c *CoreManager) InstallRelease(ctx context.Context, rel *Release, compatib
 		asset = AssetName(rel.Tag, false)
 		dlURL, ok = rel.Assets[asset]
 		if !ok {
-			return fmt.Errorf("asset %s not found in release %s", asset, rel.Tag)
+			return nil, fmt.Errorf("asset %s not found in release %s", asset, rel.Tag)
 		}
 		compatible = false
 	}
@@ -359,46 +409,103 @@ func (c *CoreManager) InstallRelease(ctx context.Context, rel *Release, compatib
 	}
 	archivePath, err := c.download(ctx, dlURL)
 	if err != nil {
-		return fmt.Errorf("download core: %w", err)
+		return nil, fmt.Errorf("download core: %w", err)
 	}
 	bin, err := extractBinary(archivePath)
 	_ = os.Remove(archivePath)
 	if err != nil {
-		return fmt.Errorf("extract core: %w", err)
+		return nil, fmt.Errorf("extract core: %w", err)
 	}
 
-	// Stage the new binary, verify it runs, then swap it in atomically.
-	dst := c.BinaryPath(compatible)
-	if err := os.MkdirAll(c.CoreDir, 0o755); err != nil {
-		return err
+	staged, err := c.writeStaged(bin)
+	if err != nil {
+		return nil, err
 	}
-	staged := dst + ".new"
-	if err := os.WriteFile(staged, bin, 0o755); err != nil {
-		return err
-	}
-	ver, err := probeVersion(staged)
+	ver, err := probeVersion(ctx, staged)
 	if err != nil {
 		_ = os.Remove(staged)
-		return fmt.Errorf("core binary failed self-check: %w", err)
-	}
-	if fileExists(dst) {
-		_ = os.Remove(dst + ".old")
-		_ = os.Rename(dst, dst+".old")
-	}
-	if err := os.Rename(staged, dst); err != nil {
-		return err
+		return nil, fmt.Errorf("core binary failed self-check: %w", err)
 	}
 	chn := "stable"
 	if rel.Pre {
 		chn = "alpha"
 	}
-	c.saveMeta(CoreMeta{
+	return &stagedCore{path: staged, dst: c.BinaryPath(compatible), meta: CoreMeta{
 		Version: ver, Channel: chn, Compatible: compatible, InstalledAt: time.Now(),
-	})
-	if c.Progress != nil {
-		c.Progress(100, fmt.Sprintf("installed mihomo %s (%s)", ver, rel.Tag))
+	}}, nil
+}
+
+// writeStaged stores a core binary under a unique name, so an update and a
+// first install can never overwrite each other's staging file.
+func (c *CoreManager) writeStaged(bin []byte) (string, error) {
+	if err := os.MkdirAll(c.CoreDir, 0o755); err != nil {
+		return "", err
 	}
-	return nil
+	f, err := os.CreateTemp(c.CoreDir, "core-*.new"+filepath.Ext(c.BinaryPath(false)))
+	if err != nil {
+		return "", err
+	}
+	_, err = f.Write(bin)
+	if cerr := f.Close(); err == nil {
+		err = cerr
+	}
+	if err == nil {
+		err = os.Chmod(f.Name(), 0o755)
+	}
+	if err != nil {
+		_ = os.Remove(f.Name())
+		return "", err
+	}
+	return f.Name(), nil
+}
+
+// activate swaps a staged core in. The returned func undoes the swap (used
+// when the new core turns out not to start).
+func (c *CoreManager) activate(st *stagedCore) (undo func() error, err error) {
+	c.swapMu.Lock()
+	defer c.swapMu.Unlock()
+	prev := c.LoadMeta()
+	old := st.dst + ".old"
+	hadOld := fileExists(st.dst)
+	if hadOld {
+		_ = os.Remove(old)
+		if err := os.Rename(st.dst, old); err != nil {
+			_ = os.Remove(st.path)
+			return nil, fmt.Errorf("back up current core: %w", err)
+		}
+	}
+	restore := func() error {
+		if hadOld {
+			// Windows cannot overwrite an exe that is still exiting or being
+			// scanned, but it can rename it out of the way.
+			if os.Rename(st.dst, st.path) == nil {
+				defer os.Remove(st.path)
+			}
+			if err := os.Rename(old, st.dst); err != nil {
+				return fmt.Errorf("restore previous core: %w", err)
+			}
+		} else {
+			_ = os.Remove(st.dst)
+		}
+		c.saveMeta(prev)
+		return nil
+	}
+	if err := os.Rename(st.path, st.dst); err != nil {
+		_ = os.Remove(st.path)
+		if uerr := restore(); uerr != nil {
+			err = fmt.Errorf("%w (%v)", err, uerr)
+		}
+		return nil, fmt.Errorf("activate core: %w", err)
+	}
+	c.saveMeta(st.meta)
+	if c.Progress != nil {
+		c.Progress(100, "installed mihomo "+st.meta.Version)
+	}
+	return func() error {
+		c.swapMu.Lock()
+		defer c.swapMu.Unlock()
+		return restore()
+	}, nil
 }
 
 // download streams the asset to a temp file in CoreDir via the shared
@@ -418,7 +525,9 @@ func extractBinary(archivePath string) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	if strings.HasSuffix(archivePath, ".zip") {
+	// The download layer stores archives under a neutral temp name, so the
+	// content decides the format, never the file name.
+	if bytes.HasPrefix(data, []byte("PK\x03\x04")) {
 		zr, err := zip.NewReader(bytes.NewReader(data), int64(len(data)))
 		if err != nil {
 			return nil, err
@@ -446,8 +555,12 @@ func extractBinary(archivePath string) ([]byte, error) {
 }
 
 // probeVersion runs `<binary> -v` and parses the reported version.
-func probeVersion(binPath string) (string, error) {
-	cmd := exec.Command(binPath, "-v")
+// The generous limit leaves room for an antivirus scan of a new file.
+func probeVersion(ctx context.Context, binPath string) (string, error) {
+	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, binPath, "-v")
+	cmd.WaitDelay = time.Second
 	// Issue #38: version probe must never flash a console window.
 	platform.HideWindow(cmd)
 	out, err := cmd.Output()

@@ -1,6 +1,7 @@
 package nettest
 
 import (
+	"sync"
 	"time"
 
 	"github.com/neurorift/neurorift/internal/xjson"
@@ -8,6 +9,7 @@ import (
 
 // HistoryStore persists the most recent speed-test results (capped).
 type HistoryStore struct {
+	mu    sync.Mutex // Append is a read-modify-write of the file
 	store *xjson.Store[historyDoc]
 }
 
@@ -22,6 +24,8 @@ func NewHistoryStore(path string) *HistoryStore {
 
 // Append records a result, keeping at most 200 entries.
 func (h *HistoryStore) Append(r SpeedResult) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
 	doc := h.store.LoadOrDefault(historyDoc{})
 	doc.Results = append(doc.Results, r)
 	if len(doc.Results) > 200 {
@@ -32,6 +36,8 @@ func (h *HistoryStore) Append(r SpeedResult) {
 
 // Recent returns the latest result per node, newest first.
 func (h *HistoryStore) Recent() map[string]SpeedResult {
+	h.mu.Lock()
+	defer h.mu.Unlock()
 	doc := h.store.LoadOrDefault(historyDoc{})
 	out := map[string]SpeedResult{}
 	for _, r := range doc.Results {
@@ -44,6 +50,8 @@ func (h *HistoryStore) Recent() map[string]SpeedResult {
 
 // List returns raw history (newest last).
 func (h *HistoryStore) List(since time.Time) []SpeedResult {
+	h.mu.Lock()
+	defer h.mu.Unlock()
 	doc := h.store.LoadOrDefault(historyDoc{})
 	out := []SpeedResult{}
 	for _, r := range doc.Results {

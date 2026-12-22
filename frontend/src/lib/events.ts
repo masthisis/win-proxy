@@ -22,8 +22,10 @@ export const EV = {
   groupsRefresh: "groups:refresh",
   appUpdate: "app:update",
   coreCrashLoop: "core:crashloop", // payload: string detail (issue #36)
+  coreSafeMode: "core:safemode", // payload: string — the core's parse error (issue #184)
   reportsChanged: "reports:changed", // payload: nil — pending set changed (issue #36)
   proxyGuard: "proxyguard:event", // payload: ProxyGuardStatus (issue #47)
+  discovery: "discovery:changed", // payload: discovery.State (issue #181)
 } as const;
 
 /** proxyguard.Status (payload of proxyguard:event, issue #47). */
@@ -119,4 +121,5 @@ export interface AppUpdatePayload {
   notesUrl?: string;
   installed: boolean;
   notify?: boolean;
+  unverified?: boolean; // ready, but no checksum was reachable (issue #191)
 }

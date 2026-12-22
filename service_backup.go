@@ -106,8 +106,7 @@ func (s *BackupService) ImportBackup() (*profile.RestoreReport, error) {
 		if err := json.Unmarshal(arch.Settings, &next); err != nil {
 			return nil, fmt.Errorf("backup settings unreadable: %w", err)
 		}
-		prev := s.c.Settings.Get()
-		saved, err := s.c.Settings.Replace(next)
+		prev, saved, err := s.c.Settings.Update(func(cur *settings.Settings) { *cur = next })
 		if err != nil {
 			return nil, fmt.Errorf("settings rejected: %w", err)
 		}

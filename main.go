@@ -139,13 +139,7 @@ func (l *lifecycle) ServiceShutdown() error {
 	}
 	singleinstance.Release()
 	// Restore OS proxy so the machine stays usable after we exit.
-	if st, err := platform.GetSystemProxy(); err == nil && st.Enabled {
-		_ = platform.SetSystemProxy(false, "", "")
-	}
-	// A PAC AutoConfigURL must not outlive its listener (#15).
-	if url, err := platform.GetPACAutoconfig(); err == nil && url != "" {
-		_ = platform.SetPACAutoconfig("")
-	}
+	l.c.releaseProxy()
 	_ = l.c.Engine.Stop()
 	l.c.Close()
 	return nil
@@ -269,8 +263,9 @@ func main() {
 			application.NewService(&SysService{c: container}),
 			application.NewService(&UpdateService{c: container}),
 			application.NewService(&ReportService{c: container}),
-			application.NewService(&BackupService{c: container}), // one-file backup (#132)
-			application.NewService(&GeoService{}),                // static country dataset (#122)
+			application.NewService(&BackupService{c: container}),    // one-file backup (#132)
+			application.NewService(&DiscoveryService{c: container}), // LAN proxies (#181)
+			application.NewService(&GeoService{}),                   // static country dataset (#122)
 		},
 		Assets: application.AssetOptions{
 			Handler: application.AssetFileServerFS(assets),
@@ -457,10 +452,14 @@ func forwardEvents(c *Container, app *application.App) {
 		// self-update progress, crash-loop alerts and report state changes
 		// never reached the webview.
 		nr.EventAppUpdate, nr.EventCoreCrashLoop, nr.EventReportsChanged,
+		// Issue #184: tell the user the engine fell back to safe mode.
+		nr.EventEngineSafeMode,
 		// Issue #47: system-proxy guard actions (re-apply / kill-switch).
 		nr.EventProxyGuard,
 		// Issue #15: proxy mode switches keep tray + Settings in sync.
 		nr.EventProxyMode,
+		// Issue #181: proxies found on the local network.
+		nr.EventDiscovery,
 	} {
 		fwd(topic)
 	}

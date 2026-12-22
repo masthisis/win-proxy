@@ -12,6 +12,7 @@ import * as ProfileSvc from "../bindings/github.com/neurorift/neurorift/profiles
 import * as SettingsSvc from "../bindings/github.com/neurorift/neurorift/settingsservice.js";
 import * as Sys from "../bindings/github.com/neurorift/neurorift/sysservice.js";
 import * as Test from "../bindings/github.com/neurorift/neurorift/testservice.js";
+import * as DiscoverySvc from "../bindings/github.com/neurorift/neurorift/discoveryservice.js";
 import * as Update from "../bindings/github.com/neurorift/neurorift/updateservice.js";
 
 import type { AppInfo, GroupUI, ProxyModeState, SysProxyState } from "../bindings/github.com/neurorift/neurorift/models.js";
@@ -20,6 +21,7 @@ import type { Settings as SettingsDoc } from "../bindings/github.com/neurorift/n
 import type { Profile as ProfileSummary } from "../bindings/github.com/neurorift/neurorift/internal/profile/models.js";
 import type { Status as FailoverStatus } from "../bindings/github.com/neurorift/neurorift/internal/failover/models.js";
 import type { Status as TunServiceStatus } from "../bindings/github.com/neurorift/neurorift/internal/nrservice/models.js";
+import type { State as DiscoveryState } from "../bindings/github.com/neurorift/neurorift/internal/discovery/models.js";
 
 import { EV } from "./lib/events";
 import type {
@@ -105,6 +107,8 @@ export interface AppState {
   appInfo: AppInfo | null;
   appUpdate: AppUpdatePayload | null;
   proxyGuard: ProxyGuardStatus | null;
+  /** Proxies found on the local network (#181). */
+  discovery: DiscoveryState | null;
   now: number;
 }
 
@@ -146,6 +150,7 @@ export const store = reactive<AppState>({
   appInfo: null,
   appUpdate: null,
   proxyGuard: null,
+  discovery: null,
   now: Date.now(),
 });
 
@@ -709,6 +714,7 @@ function subscribeEvents(): void {
   Events.On(EV.traffic, onTraffic);
   Events.On(EV.connections, onConnections);
   Events.On(EV.coreLogs, onCoreLogs);
+  Events.On(EV.coreSafeMode, () => toast.error(t("dash.safeMode")));
 
   // Issue #76: on visible again, restart the traffic chart fresh instead of
   // drawing the flat stale window that accumulated (or partially skipped)
@@ -752,6 +758,12 @@ function subscribeEvents(): void {
     } else if (st.lastAction === "killswitch") {
       toast.info(t("guard.killswitchToast"));
     }
+  });
+
+  // Proxies found on the local network (#181).
+  Events.On(EV.discovery, (ev: WailsEventLike) => {
+    const st = ev.data as DiscoveryState | undefined;
+    if (st && Array.isArray(st.proxies)) store.discovery = st;
   });
 
   // Tray-menu actions (main.go emits these directly on the app event bus);
@@ -817,6 +829,11 @@ export async function bootstrap(): Promise<void> {
   // TUN service mode (#14): whether the optional service is installed/running
   // decides if TUN is usable without elevation.
   void refreshTunService();
+
+  // Results can predate the event subscription (#181).
+  DiscoverySvc.List()
+    .then((st) => (store.discovery ??= st))
+    .catch(() => undefined);
 
   void refreshProfiles();
   void refreshAppInfo();

@@ -1150,6 +1150,20 @@ async function setUiLayout(layout: LayoutMode): Promise<void> {
           </label>
         </div>
 
+        <!-- LAN proxy discovery (#181); stored inverted, see settings.go -->
+        <div style="margin-top: 12px; padding-top: 10px; border-top: 1px solid var(--border)">
+          <label class="checkbox">
+            <input
+              type="checkbox"
+              :checked="!form.discovery.disabled"
+              @change="form.discovery.disabled = !($event.target as HTMLInputElement).checked"
+            />
+            <span class="box" />
+            <span>{{ t("discovery.setting") }}</span>
+          </label>
+          <p class="hint" style="margin: 8px 0 0">{{ t("discovery.settingDesc") }}</p>
+        </div>
+
         <!-- LAN hardening (#155): scope + protect the shared inbound -->
         <div v-if="form.allowLan" style="margin-top: 12px; padding-top: 10px; border-top: 1px solid var(--border)">
           <p class="hint" style="margin: 0 0 8px">{{ t("settings.lanHardHint") }}</p>
@@ -2289,6 +2303,11 @@ async function setUiLayout(layout: LayoutMode): Promise<void> {
             <div class="progress indeterminate">
               <div class="bar" style="width: 40%" />
             </div>
+          </div>
+
+          <div v-if="upd?.state === 'ready' && upd.unverified" class="error-box" style="margin-top: 10px">
+            <IconWarn :size="15" />
+            <span>{{ t("update.unverified") }}</span>
           </div>
 
           <div v-if="!upd?.installed && upd?.state === 'available'" class="error-box" style="margin-top: 10px">

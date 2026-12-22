@@ -16,7 +16,6 @@ package platform
 import (
 	"bytes"
 	"context"
-	"errors"
 	"fmt"
 	"net"
 	"os"
@@ -53,48 +52,12 @@ func toolExists(name string) bool {
 
 // ---------------------------------------------------------------- system ----
 
-func setSystemProxy(enabled bool, server, bypass string) error {
-	if desktopProxyBackend() == nil {
-		return errors.New("no supported Linux desktop proxy backend (gsettings) found; set the proxy manually or use TUN mode")
-	}
-	return leaseSetSystemProxy(desktopProxyBackend(), enabled, server, bypass)
-}
+const noProxyBackend = "no supported Linux desktop proxy backend (gsettings) found; set the proxy manually or use TUN mode"
 
-func getSystemProxy() (SysProxyState, error) {
-	if b := desktopProxyBackend(); b != nil {
-		return b.get()
-	}
-	return SysProxyState{}, nil
-}
-
-func setPACAutoconfig(url string) error {
-	if desktopProxyBackend() == nil {
-		if url == "" {
-			return nil
-		}
-		return errors.New("no supported Linux desktop proxy backend (gsettings) found")
-	}
-	return desktopProxyBackend().pacSet(url)
-}
-
-func getPACAutoconfig() (string, error) {
-	if b := desktopProxyBackend(); b != nil {
-		return b.pacGet()
-	}
-	return "", nil
-}
-
-func recoverSystemProxy() error {
-	if desktopProxyBackend() == nil {
-		return nil
-	}
-	return leaseRecover(desktopProxyBackend())
-}
-
-// desktopProxyBackend returns the available backend, or nil when the
+// osProxy returns the available backend, or nil when the
 // desktop's proxy store is unsupported (KDE Plasma's kioslaverc or a bare
 // window manager). gsettings covers every glib-based desktop.
-func desktopProxyBackend() proxyBackend {
+func osProxy() proxyBackend {
 	if toolExists("gsettings") {
 		return &gsettingsProxy{}
 	}

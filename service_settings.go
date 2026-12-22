@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/neurorift/neurorift/internal/appmeta"
@@ -34,8 +35,7 @@ func (s *SettingsService) Get() settings.Settings { return s.c.Settings.Get() }
 
 // Save validates, persists and applies new settings.
 func (s *SettingsService) Save(next settings.Settings) (settings.Settings, error) {
-	prev := s.c.Settings.Get()
-	saved, err := s.c.Settings.Replace(next)
+	prev, saved, err := s.c.Settings.Update(func(cur *settings.Settings) { *cur = next })
 	if err != nil {
 		return prev, err
 	}
@@ -62,55 +62,32 @@ func (s *SettingsService) AddProxyChain(node, via string) ([]settings.ProxyChain
 	if node == via {
 		return nil, errors.New("a node cannot be chained through itself")
 	}
-	cur := s.c.Settings.Get()
-	chains := make([]settings.ProxyChain, 0, len(cur.ProxyChains)+1)
-	replaced := false
-	for _, c := range cur.ProxyChains {
-		if c.Node == node {
-			if c.Via == via {
-				return cur.ProxyChains, nil // unchanged — idempotent
-			}
-			c.Via = via
-			c.ID = settings.ChainID(node, via)
-			replaced = true
+	return s.editChains(func(cur []settings.ProxyChain) []settings.ProxyChain {
+		chain := settings.ProxyChain{ID: settings.ChainID(node, via), Node: node, Via: via}
+		next := slices.Clone(cur)
+		if i := slices.IndexFunc(next, func(c settings.ProxyChain) bool { return c.Node == node }); i >= 0 {
+			next[i] = chain
+			return next
 		}
-		chains = append(chains, c)
-	}
-	if !replaced {
-		chains = append(chains, settings.ProxyChain{ID: settings.ChainID(node, via), Node: node, Via: via})
-	}
-	return s.saveChains(cur, chains)
+		return append(next, chain)
+	})
 }
 
 // RemoveProxyChain deletes the chain with the given id (#107).
 func (s *SettingsService) RemoveProxyChain(id string) ([]settings.ProxyChain, error) {
-	cur := s.c.Settings.Get()
-	chains := make([]settings.ProxyChain, 0, len(cur.ProxyChains))
-	removed := false
-	for _, c := range cur.ProxyChains {
-		if c.ID == id {
-			removed = true
-			continue
-		}
-		chains = append(chains, c)
-	}
-	if !removed {
-		return cur.ProxyChains, nil
-	}
-	return s.saveChains(cur, chains)
+	return s.editChains(func(cur []settings.ProxyChain) []settings.ProxyChain {
+		return slices.DeleteFunc(slices.Clone(cur), func(c settings.ProxyChain) bool { return c.ID == id })
+	})
 }
 
-// saveChains persists an updated chain list through the normal settings
-// pipeline (validate → save → engine reapply) and returns the stored list.
-func (s *SettingsService) saveChains(cur settings.Settings, chains []settings.ProxyChain) ([]settings.ProxyChain, error) {
-	next := cur
-	next.ProxyChains = chains
-	saved, err := s.c.Settings.Replace(next)
-	if err != nil {
-		return cur.ProxyChains, err
+// editChains runs a chain edit through the normal settings pipeline
+// (validate → save → engine reapply) and returns the stored list.
+func (s *SettingsService) editChains(edit func([]settings.ProxyChain) []settings.ProxyChain) ([]settings.ProxyChain, error) {
+	prev, saved, err := s.c.Settings.Update(func(cur *settings.Settings) { cur.ProxyChains = edit(cur.ProxyChains) })
+	if err == nil {
+		s.c.Engine.ReapplyForSettings(context.Background(), prev, saved)
 	}
-	s.c.Engine.ReapplyForSettings(context.Background(), cur, saved)
-	return saved.ProxyChains, nil
+	return saved.ProxyChains, err
 }
 
 // --- Rule scripts (#17) -----------------------------------------------------
@@ -138,48 +115,38 @@ func (s *SettingsService) SaveRuleScript(sc settings.RuleScript) ([]settings.Rul
 	}
 	sc.Preview = rules
 
-	cur := s.c.Settings.Get()
-	scripts := make([]settings.RuleScript, 0, len(cur.RuleScripts)+1)
-	replaced := false
-	for _, existing := range cur.RuleScripts {
-		if sc.ID != "" && existing.ID == sc.ID {
-			scripts = append(scripts, sc) // update in place
-			replaced = true
-			continue
+	return s.editRuleScripts(func(cur []settings.RuleScript) []settings.RuleScript {
+		scripts := make([]settings.RuleScript, 0, len(cur)+1)
+		replaced := false
+		for _, existing := range cur {
+			if sc.ID != "" && existing.ID == sc.ID {
+				scripts = append(scripts, sc) // update in place
+				replaced = true
+				continue
+			}
+			if existing.Name == sc.Name && !replaced {
+				sc.ID = existing.ID // rename keeps the id slot
+				scripts = append(scripts, sc)
+				replaced = true
+				continue
+			}
+			scripts = append(scripts, existing)
 		}
-		if existing.Name == sc.Name && !replaced {
-			sc.ID = existing.ID // rename keeps the id slot
+		if !replaced {
+			if sc.ID == "" {
+				sc.ID = settings.RuleScriptID(sc.Name)
+			}
 			scripts = append(scripts, sc)
-			replaced = true
-			continue
 		}
-		scripts = append(scripts, existing)
-	}
-	if !replaced {
-		if sc.ID == "" {
-			sc.ID = settings.RuleScriptID(sc.Name)
-		}
-		scripts = append(scripts, sc)
-	}
-	return s.saveRuleScripts(cur, scripts)
+		return scripts
+	})
 }
 
 // DeleteRuleScript removes the script with the given id (#17).
 func (s *SettingsService) DeleteRuleScript(id string) ([]settings.RuleScript, error) {
-	cur := s.c.Settings.Get()
-	scripts := make([]settings.RuleScript, 0, len(cur.RuleScripts))
-	removed := false
-	for _, sc := range cur.RuleScripts {
-		if sc.ID == id {
-			removed = true
-			continue
-		}
-		scripts = append(scripts, sc)
-	}
-	if !removed {
-		return cur.RuleScripts, nil
-	}
-	return s.saveRuleScripts(cur, scripts)
+	return s.editRuleScripts(func(cur []settings.RuleScript) []settings.RuleScript {
+		return slices.DeleteFunc(slices.Clone(cur), func(sc settings.RuleScript) bool { return sc.ID == id })
+	})
 }
 
 // PreviewRuleScript compiles a source WITHOUT saving — the editor's
@@ -188,17 +155,14 @@ func (s *SettingsService) PreviewRuleScript(source string) ([]string, error) {
 	return rulescript.Compile(strings.TrimSpace(source))
 }
 
-// saveRuleScripts persists the script list through the normal settings
-// pipeline (sanitize → save → engine reapply) and returns the stored list.
-func (s *SettingsService) saveRuleScripts(cur settings.Settings, scripts []settings.RuleScript) ([]settings.RuleScript, error) {
-	next := cur
-	next.RuleScripts = scripts
-	saved, err := s.c.Settings.Replace(next)
-	if err != nil {
-		return cur.RuleScripts, err
+// editRuleScripts runs a script edit through the normal settings pipeline
+// (sanitize → save → engine reapply) and returns the stored list.
+func (s *SettingsService) editRuleScripts(edit func([]settings.RuleScript) []settings.RuleScript) ([]settings.RuleScript, error) {
+	prev, saved, err := s.c.Settings.Update(func(cur *settings.Settings) { cur.RuleScripts = edit(cur.RuleScripts) })
+	if err == nil {
+		s.c.Engine.ReapplyForSettings(context.Background(), prev, saved)
 	}
-	s.c.Engine.ReapplyForSettings(context.Background(), cur, saved)
-	return saved.RuleScripts, nil
+	return saved.RuleScripts, err
 }
 
 // TestService runs latency and speed tests.
@@ -301,7 +265,7 @@ func (s *SysService) GetSystemProxy() SysProxyState {
 // actually wanted on.
 func (s *SysService) SetSystemProxy(enabled bool) error {
 	sv := s.c.Settings.Get()
-	server := fmt.Sprintf("127.0.0.1:%d", sv.Ports.Mixed)
+	server := proxyServer(sv)
 	bypass := strings.Join(sv.BypassDomains, ";")
 	if err := platform.SetSystemProxy(enabled, server, bypass); err != nil {
 		return err
@@ -535,9 +499,7 @@ func (s *SysService) FactoryReset() error {
 		s.c.Log.Warn("factory reset: engine stop failed", "err", err)
 	}
 	// 2) release the OS proxy lease (restores the pre-lease state).
-	if st, err := platform.GetSystemProxy(); err == nil && st.Enabled {
-		_ = platform.SetSystemProxy(false, "", "")
-	}
+	s.c.releaseProxy()
 	// 3) delete user data + runtime state.
 	p := s.c.Paths
 	for _, path := range []string{p.Settings, p.Profiles, p.SpeedHistory} {
