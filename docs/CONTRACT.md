@@ -166,7 +166,7 @@ Invariants:
 | --- | --- | --- |
 | `Status()` | `selfupdate.Status` | {state, current, latest, detail?, percent, notesUrl?, installed, notify?} |
 | `CheckForUpdate()` | `selfupdate.Status` | manual check (no toast flag); stable = /releases/latest redirect, prereleases = releases.atom — never api.github.com |
-| `DownloadUpdate()` | – | async start; progress via `app:update` (state `downloading`); verifies SHA256 against `checksums-windows-x64.txt` (mismatch discards the download) |
+| `DownloadUpdate()` | – | async start; progress via `app:update` (state `downloading`); verifies SHA256 against `checksums-all-platforms.txt`, then `checksums-windows-x64.txt` (#191). A mismatch discards the download; if neither can be reached the update is still offered, with `unverified: true` |
 | `InstallAndRestart()` | – | requires state `ready` + installed copy; runs the setup exe `/S /update` (UAC prompt unless elevated), stops the engine, restores the OS proxy and quits; portable copies open the releases page instead |
 | `OpenReleaseNotes(tag?)` | – | opens the release page in the browser |
 

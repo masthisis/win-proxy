@@ -396,6 +396,7 @@ const en: Record<string, string> = {
   "update.state.available": "Update available",
   "update.state.downloading": "Downloading…",
   "update.state.ready": "Ready to install",
+  "update.unverified": "Not verified: the checksum list could not be reached, so this download could not be checked against the official release.",
   "update.state.none": "Up to date",
   "update.state.error": "Error",
 
@@ -1005,6 +1006,7 @@ const fa: Record<string, string> = {
   "update.state.available": "به‌روزرسانی در دسترس است",
   "update.state.downloading": "در حال دانلود…",
   "update.state.ready": "آماده نصب",
+  "update.unverified": "تأیید نشده: فهرست چک‌سام در دسترس نبود، بنابراین این دانلود با نسخهٔ رسمی مقایسه نشد.",
   "update.state.none": "به‌روز است",
   "update.state.error": "خطا",
 

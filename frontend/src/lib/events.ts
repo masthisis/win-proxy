@@ -121,4 +121,5 @@ export interface AppUpdatePayload {
   notesUrl?: string;
   installed: boolean;
   notify?: boolean;
+  unverified?: boolean; // ready, but no checksum was reachable (issue #191)
 }

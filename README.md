@@ -57,7 +57,7 @@ release ships:
   internet. It ships with a `portable.flag` marker — all state lives in a
   `data\` folder next to the exe instead of `%APPDATA%` (#18). Migrate an
   existing install via **Settings → Portable mode → Import existing data**.
-- `checksums-windows-x64.txt` — SHA256 sums to verify the downloads
+- `checksums-all-platforms.txt` — SHA256 sums to verify the downloads
 
 Build it yourself instead? See [docs/BUILDING.md](docs/BUILDING.md).
 
