@@ -81,8 +81,10 @@ type Manager struct {
 	// latHistoryCap is the sparkline window (samples, not time).
 	latHistoryCap int
 
-	// speedMu serializes speed tests (one at a time).
-	speedMu sync.Mutex
+	// selector is held while a test owns the hidden speed-test group. Speed
+	// tests, latency tests and failover probes all switch that one group, so
+	// an overlap would measure the wrong node.
+	selector chan struct{}
 	// cancelMu guards speedCancel (so Cancel can fire while a test runs).
 	cancelMu    sync.Mutex
 	speedCancel context.CancelFunc
@@ -100,6 +102,17 @@ func NewManager(s *settings.Manager, e *engine.Manager, b *bus.Bus, log *slog.Lo
 		latency:       map[string]int{},
 		latHistory:    map[string][]int{},
 		latHistoryCap: 20,
+		selector:      make(chan struct{}, 1),
+	}
+}
+
+// useSelector waits for the speed-test group. Call release when done.
+func (m *Manager) useSelector(ctx context.Context) (release func(), err error) {
+	select {
+	case m.selector <- struct{}{}:
+		return func() { <-m.selector }, nil
+	case <-ctx.Done():
+		return nil, ctx.Err()
 	}
 }
 
@@ -156,6 +169,11 @@ func (m *Manager) TestNodeLatency(ctx context.Context, node string) (LatencySamp
 	if api == nil {
 		return LatencySample{}, fmt.Errorf("engine not running")
 	}
+	release, err := m.useSelector(ctx)
+	if err != nil {
+		return LatencySample{Node: node, Error: err.Error()}, err
+	}
+	defer release()
 	s := m.Settings.Get()
 	if err := api.SelectProxy(ctx, nr.GroupSpeedTest, node); err != nil {
 		return LatencySample{Node: node, Error: err.Error()}, err

@@ -1,6 +1,6 @@
 <script setup lang="ts">
 /** Profiles: add (URL/clipboard/file), manage, update, rename, delete. */
-import { computed, ref } from "vue";
+import { computed, onMounted, onUnmounted, ref } from "vue";
 import * as AppSvc from "../../bindings/github.com/neurorift/neurorift/appservice.js";
 import * as Discovery from "../../bindings/github.com/neurorift/neurorift/discoveryservice.js";
 import * as Profile from "../../bindings/github.com/neurorift/neurorift/profileservice.js";
@@ -409,14 +409,14 @@ async function saveYaml(): Promise<void> {
 }
 
 // Ctrl+U = update all subscriptions (issue #46).
-if (typeof window !== "undefined") {
-  window.addEventListener("keydown", (e) => {
-    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "u") {
-      e.preventDefault();
-      void updateAll();
-    }
-  });
+function onKeydown(e: KeyboardEvent): void {
+  if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "u") {
+    e.preventDefault();
+    void updateAll();
+  }
 }
+onMounted(() => window.addEventListener("keydown", onKeydown));
+onUnmounted(() => window.removeEventListener("keydown", onKeydown));
 </script>
 
 <template>

@@ -1,6 +1,6 @@
 <script setup lang="ts">
 /** Dashboard: mode switcher, group panels with node chips, engine empty state. */
-import { computed, onMounted, ref } from "vue";
+import { computed, onMounted, onUnmounted, ref } from "vue";
 import * as Proxy from "../../bindings/github.com/neurorift/neurorift/proxyservice.js";
 import * as Profile from "../../bindings/github.com/neurorift/neurorift/profileservice.js";
 import * as Settings from "../../bindings/github.com/neurorift/neurorift/settingsservice.js";
@@ -23,6 +23,10 @@ const MODES = ["rule", "global", "direct"] as const;
 onMounted(() => {
   window.addEventListener("click", closeMenu);
   window.addEventListener("resize", closeMenu);
+});
+onUnmounted(() => {
+  window.removeEventListener("click", closeMenu);
+  window.removeEventListener("resize", closeMenu);
 });
 
 const modeBusy = ref(false);

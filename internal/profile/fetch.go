@@ -2,6 +2,7 @@ package profile
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -98,7 +99,9 @@ func (f *Fetcher) Fetch(ctx context.Context, url string) (*FetchResponse, error)
 		req.Header.Set(k, strings.TrimSpace(v))
 	}
 
-	resp, err := f.Client.Do(req)
+	client := *f.Client
+	client.CheckRedirect = f.checkRedirect
+	resp, err := client.Do(req)
 	if err != nil {
 		return nil, fmt.Errorf("fetch: %w", err)
 	}
@@ -115,6 +118,27 @@ func (f *Fetcher) Fetch(ctx context.Context, url string) (*FetchResponse, error)
 		ContentType: resp.Header.Get("Content-Type"),
 		SubInfo:     parseSubscriptionUserinfo(resp.Header.Get("Subscription-Userinfo")),
 	}, nil
+}
+
+// checkRedirect keeps the custom headers and the subscription address, which
+// usually carries a token, from reaching another server.
+func (f *Fetcher) checkRedirect(req *http.Request, via []*http.Request) error {
+	if len(via) >= 10 {
+		return errors.New("stopped after 10 redirects")
+	}
+	req.Header.Del("Referer")
+	from, to := via[0].URL, req.URL
+	sameSite := strings.EqualFold(to.Host, from.Host) ||
+		strings.HasSuffix(strings.ToLower(to.Hostname()), "."+strings.ToLower(from.Hostname()))
+	if sameSite && (to.Scheme == from.Scheme || to.Scheme == "https") {
+		return nil
+	}
+	for k := range f.Headers {
+		if k = http.CanonicalHeaderKey(strings.TrimSpace(k)); k != "User-Agent" && k != "Accept" {
+			req.Header.Del(k)
+		}
+	}
+	return nil
 }
 
 // parseSubscriptionUserinfo parses "upload=123; download=456; total=789; expire=1750000000".

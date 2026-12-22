@@ -14,6 +14,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"sync"
 	"time"
 
@@ -22,6 +23,7 @@ import (
 	"github.com/neurorift/neurorift/internal/discovery"
 	"github.com/neurorift/neurorift/internal/engine"
 	"github.com/neurorift/neurorift/internal/failover"
+	"github.com/neurorift/neurorift/internal/fsutil"
 	"github.com/neurorift/neurorift/internal/nettest"
 	"github.com/neurorift/neurorift/internal/nr"
 	"github.com/neurorift/neurorift/internal/pacserve"
@@ -107,11 +109,14 @@ type Container struct {
 
 	Log     *slog.Logger
 	ring    *logRing
-	logFile *os.File
+	logFile *fsutil.RotatingFile
 
 	// Runtime handles set by main after the Wails app is created.
 	ctx context.Context
 }
+
+// maxLogBytes is the size at which neurorift.log rotates.
+const maxLogBytes = 5 << 20
 
 // NewContainer builds and connects all subsystems.
 func NewContainer() (*Container, error) {
@@ -128,7 +133,7 @@ func NewContainer() (*Container, error) {
 	// --- logging: file + in-memory ring ---------------------------------
 	ring := &logRing{cap: 500}
 	logPath := filepath.Join(paths.LogsDir, "neurorift.log")
-	logFile, err := os.OpenFile(logPath, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o644)
+	logFile, err := fsutil.OpenRotating(logPath, maxLogBytes)
 	if err != nil {
 		logFile = nil
 	}
@@ -203,12 +208,26 @@ func NewContainer() (*Container, error) {
 	reporting.Configure(rpt)
 	// Redaction needles: the controller secret AND the GitHub token itself
 	// must never appear inside a report bundle.
-	reporting.ConfigureSecrets(set.Get().ControllerSecret, set.Get().Reporting.GithubToken)
-	// Keep the redaction needles in sync when secrets change (settings:changed
-	// is emitted by the settings manager on every Save).
-	b.Subscribe(context.Background(), nr.EventSettingsChanged, func(_ string, _ any) {
-		reporting.ConfigureSecrets(set.Get().ControllerSecret, set.Get().Reporting.GithubToken)
-	})
+	// Subscription URLs are credentials too.
+	var secretsMu sync.Mutex
+	syncSecrets := func() {
+		secretsMu.Lock()
+		defer secretsMu.Unlock()
+		s := set.Get()
+		secrets := []string{s.ControllerSecret, s.Reporting.GithubToken}
+		for _, p := range profs.List() {
+			if strings.Contains(p.Source, "://") {
+				secrets = append(secrets, p.Source)
+			}
+		}
+		reporting.ConfigureSecrets(secrets...)
+	}
+	syncSecrets()
+	// In the background: the profile manager emits while holding its lock,
+	// and handlers run synchronously.
+	resync := func(string, any) { go syncSecrets() }
+	b.Subscribe(context.Background(), nr.EventSettingsChanged, resync)
+	b.Subscribe(context.Background(), nr.EventProfilesList, resync)
 
 	disc := discovery.NewManager(set, b, logger)
 	lanConnect := &discovery.Connector{Discovery: disc, Profiles: profs, Engine: eng, NetTest: nt}

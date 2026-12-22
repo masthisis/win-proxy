@@ -1,6 +1,6 @@
 <script setup lang="ts">
 /** Test Center: profile selector, node table with latency/speed actions + failover watchdog. */
-import { computed, onMounted, ref, watch } from "vue";
+import { computed, onMounted, onUnmounted, ref, watch } from "vue";
 import * as Proxy from "../../bindings/github.com/neurorift/neurorift/proxyservice.js";
 import * as Test from "../../bindings/github.com/neurorift/neurorift/testservice.js";
 import * as ProfileSvc from "../../bindings/github.com/neurorift/neurorift/profileservice.js";
@@ -210,7 +210,9 @@ watch(
 );
 
 // Refresh the sparkline history after every latency batch (#12).
-window.addEventListener("nr:latency-batch", () => void refreshLatencyHistory());
+const onLatencyBatch = (): void => void refreshLatencyHistory();
+onMounted(() => window.addEventListener("nr:latency-batch", onLatencyBatch));
+onUnmounted(() => window.removeEventListener("nr:latency-batch", onLatencyBatch));
 
 async function testAll(): Promise<void> {
   if (testAllBusy.value) return;
