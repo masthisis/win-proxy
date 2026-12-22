@@ -1,5 +1,5 @@
 # Changelog
-## Unreleased
+## v3.1.2 — your profiles, settings and proxy stay yours
 
 ### Fixed: profiles and settings could be lost (#187)
 
