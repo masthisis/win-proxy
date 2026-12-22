@@ -1,4 +1,29 @@
 # Changelog
+
+## Unreleased
+
+### Fixed: the release pipeline now verifies what it ships (#191)
+
+- The release workflow checks the bundled mihomo core against pinned SHA256
+  sums before it is packaged, for Windows and Linux and both CPU variants.
+- Windows installs and portable zips now also carry the `-compatible` core
+  (`core/mihomo-compatible.exe`): on CPUs without AVX2 the default core dies
+  with an illegal instruction, and the app silently uses the compatible one
+  instead — still fully offline.
+- `checksums-windows-x64.txt` is published again alongside
+  `checksums-all-platforms.txt`, so updaters shipped before this fix can
+  verify downloads too.
+- Only the publish step of the release workflow has write access now; the
+  build jobs run read-only.
+
+### Fixed: single-instance recovery no longer stalls, double-dialogs or spams reports (#185)
+
+- When the lock holder cannot be terminated at all (running as administrator,
+  or in another Windows session), startup skips the pointless 8-second wait
+  and shows the recovery dialog right away.
+- Pressing Abort exits quietly — no second fatal dialog, and no fatal problem
+  report is filed for a user decision (those used to land on the issue
+  tracker as spurious bug reports).
 ## v3.1.2 — your profiles, settings and proxy stay yours
 
 ### Fixed: profiles and settings could be lost (#187)

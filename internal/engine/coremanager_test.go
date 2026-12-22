@@ -127,7 +127,7 @@ func TestInstallBundled_OfflineInstall(t *testing.T) {
 		CoreDir:  coreDir,
 		Progress: func(p float64, detail string) { progress = append(progress, detail) },
 	}
-	path, err := c.installBundled(context.Background(), src)
+	path, err := c.installBundled(context.Background(), src, true)
 	if err != nil {
 		t.Fatalf("installBundled: %v", err)
 	}

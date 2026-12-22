@@ -274,24 +274,30 @@ func channelName(pre bool) string {
 	return "stable"
 }
 
-// bundledCorePath returns core/mihomo[.exe] next to the app executable.
-// The distribution zip ships this file so the first install works with
-// NO network access at all.
-func bundledCorePath() string {
+// bundledCorePath returns core/mihomo[-compatible][.exe] next to the app
+// executable. The distribution ships the default build and — issue #191 —
+// the -compatible build as well, so the first install works with NO
+// network access on every x64 CPU.
+func bundledCorePath(compatible bool) string {
 	exe, err := os.Executable()
 	if err != nil {
 		return ""
 	}
 	name := "mihomo"
+	if compatible {
+		name = "mihomo-compatible"
+	}
 	if runtime.GOOS == "windows" {
 		name += ".exe"
 	}
 	return filepath.Join(filepath.Dir(exe), "core", name)
 }
 
-// installBundled activates the bundled core binary: stage → verify it
-// actually runs → swap in atomically → persist meta.
-func (c *CoreManager) installBundled(ctx context.Context, src string) (string, error) {
+// installBundled activates a bundled core binary: stage → verify it
+// actually runs → swap in atomically → persist meta. compatible records
+// which build this is, so later restarts pick the same binary; the probe
+// already proved it runs on THIS cpu.
+func (c *CoreManager) installBundled(ctx context.Context, src string, compatible bool) (string, error) {
 	data, err := os.ReadFile(src)
 	if err != nil {
 		return "", fmt.Errorf("read bundled core: %w", err)
@@ -305,15 +311,18 @@ func (c *CoreManager) installBundled(ctx context.Context, src string) (string, e
 		_ = os.Remove(staged)
 		return "", fmt.Errorf("bundled core failed self-check: %w", err)
 	}
-	// The bundled build is the compatible variant (runs on every x64 CPU).
-	dst := c.BinaryPath(true)
+	dst := c.BinaryPath(compatible)
 	if _, err := c.activate(&stagedCore{path: staged, dst: dst, meta: CoreMeta{
-		Version: ver, Channel: "stable", Compatible: true, InstalledAt: time.Now(),
+		Version: ver, Channel: "stable", Compatible: compatible, InstalledAt: time.Now(),
 	}}); err != nil {
 		return "", err
 	}
+	what := "mihomo"
+	if compatible {
+		what = "mihomo-compatible"
+	}
 	if c.Progress != nil {
-		c.Progress(100, fmt.Sprintf("installed bundled mihomo %s (offline)", ver))
+		c.Progress(100, fmt.Sprintf("installed bundled %s %s (offline)", what, ver))
 	}
 	return dst, nil
 }
@@ -337,8 +346,18 @@ func (c *CoreManager) EnsureInstalled(ctx context.Context, channel string) (stri
 			return p, nil
 		}
 	}
-	if src := bundledCorePath(); src != "" && fileExists(src) {
-		if p, err := c.installBundled(ctx, src); err == nil {
+	// Issue #191: the distribution bundles BOTH mihomo builds. Try the
+	// default core first; on a CPU without AVX2 its probe dies with an
+	// illegal instruction and the bundled -compatible build takes over —
+	// still fully offline. Only then fall back to the network.
+	if src := bundledCorePath(false); src != "" && fileExists(src) {
+		if p, err := c.installBundled(ctx, src, false); err == nil {
+			return p, nil
+		}
+		// A broken bundled copy should not block the compatible copy.
+	}
+	if src := bundledCorePath(true); src != "" && fileExists(src) {
+		if p, err := c.installBundled(ctx, src, true); err == nil {
 			return p, nil
 		}
 		// A broken bundled copy should not block the download path.

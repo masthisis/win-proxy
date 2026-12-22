@@ -5,8 +5,10 @@ on:
     tags: ['v*']
   workflow_dispatch:
 
+# Least privilege (#191): build jobs never need write access; only the
+# publish job gets contents:write, scoped to exactly what it does.
 permissions:
-  contents: write
+  contents: read
 
 concurrency:
   group: release-${{ github.ref }}
@@ -14,6 +16,12 @@ concurrency:
 
 env:
   MIHOMO_TAG: v1.19.35
+  # Pinned SHA256 of the core archives, verified after download (#191).
+  # mihomo does not publish checksum files, so the pins ARE the check —
+  # update all three lines together with MIHOMO_TAG.
+  MIHOMO_WINDOWS_ZIP_SHA256: 802bfedf75c9ae55dbf8140941467dffb38750e802a2332dc3f6ad66fc436a18
+  MIHOMO_WINDOWS_COMPATIBLE_ZIP_SHA256: ef7dd4dfd66a3c0f89325b6a69a946ca0962f5419c2e35df70d64647cde5dc6a
+  MIHOMO_LINUX_GZ_SHA256: 1230ba33f77f9da3a79583a4ebaacf12c4fb61884a4e9f178e96ced3f685f72a
 
 jobs:
   build-windows:
@@ -88,14 +96,28 @@ jobs:
             -ldflags "-w -s -H windowsgui -X github.com/neurorift/neurorift/internal/nr.Version=$VERSION" \
             -o build/bin/neurorift.exe .
 
-      - name: Download mihomo core ($MIHOMO_TAG, direct release URL — no API)
+      - name: Download mihomo cores ($MIHOMO_TAG, checksum-verified, direct release URL — no API)
         shell: pwsh
         run: |
           $ErrorActionPreference = "Stop"
-          $url = "https://github.com/MetaCubeX/mihomo/releases/download/$env:MIHOMO_TAG/mihomo-windows-amd64-$env:MIHOMO_TAG.zip"
-          Invoke-WebRequest -Uri $url -OutFile mihomo.zip
-          Expand-Archive -Path mihomo.zip -DestinationPath core_stage
-          Remove-Item mihomo.zip
+          $base = "https://github.com/MetaCubeX/mihomo/releases/download/$env:MIHOMO_TAG"
+          # Default build (GOAMD64=v3) plus the -compatible build for older
+          # CPUs that die with an illegal instruction on the default one
+          # (#191). The engine falls back to core\mihomo-compatible.exe.
+          $targets = @(
+            @{ url = "$base/mihomo-windows-amd64-$env:MIHOMO_TAG.zip"; sha = $env:MIHOMO_WINDOWS_ZIP_SHA256; name = "mihomo-windows-amd64.exe" },
+            @{ url = "$base/mihomo-windows-amd64-compatible-$env:MIHOMO_TAG.zip"; sha = $env:MIHOMO_WINDOWS_COMPATIBLE_ZIP_SHA256; name = "mihomo-windows-amd64-compatible.exe" }
+          )
+          New-Item -ItemType Directory -Force -Path core_stage | Out-Null
+          foreach ($t in $targets) {
+            Invoke-WebRequest -Uri $t.url -OutFile core.zip
+            $actual = (Get-FileHash -Algorithm SHA256 core.zip).Hash.ToLower()
+            if ($actual -ne $t.sha) { throw "core checksum mismatch for $($t.url): expected $($t.sha), got $actual" }
+            Write-Host "core checksum OK: $actual"
+            Expand-Archive -Path core.zip -DestinationPath core_tmp
+            Move-Item "core_tmp/$($t.name)" "core_stage/$($t.name)" -Force
+            Remove-Item core.zip, core_tmp -Recurse -Force
+          }
 
       - name: Download WebView2 bootstrapper (baked into the installer)
         shell: pwsh
@@ -132,15 +154,19 @@ jobs:
         shell: pwsh
         run: |
           $ErrorActionPreference = "Stop"
-          $core = (Get-ChildItem ..\..\..\core_stage -Filter "mihomo-*.exe" |
-            Select-Object -First 1).FullName
-          if (-not $core) { throw "mihomo.exe missing from core_stage" }
+          # Exact names — with two cores staged, a loose filter could pick
+          # the compatible one as the primary core.
+          $core = "..\..\..\core_stage\mihomo-windows-amd64.exe"
+          if (-not (Test-Path $core)) { throw "primary mihomo core missing from core_stage" }
+          $coreCompatible = "..\..\..\core_stage\mihomo-windows-amd64-compatible.exe"
+          if (-not (Test-Path $coreCompatible)) { throw "compatible mihomo core missing from core_stage" }
           # VIProductVersion needs 4 numeric parts: strip any -rc.N suffix
           # from the tag for the version resource, keep it in the file name.
           $numeric = ($env:VERSION -split '-')[0]
           & "${{ steps.nsis.outputs.path }}" `
             "-DARG_WAILS_AMD64_BINARY=..\..\..\build\bin\neurorift.exe" `
             "-DNR_MIHOMO_BINARY=$core" `
+            "-DNR_MIHOMO_COMPATIBLE_BINARY=$coreCompatible" `
             "-DINFO_PRODUCTVERSION=$numeric" `
             "-DNR_OUTPUT=..\..\..\build\bin\NeuroRift-$env:VERSION-windows-x64-setup.exe" `
             project.nsi
@@ -155,9 +181,9 @@ jobs:
           $root = "release/NeuroRift"
           New-Item -ItemType Directory -Force -Path "$root/core" | Out-Null
           Copy-Item build/bin/neurorift.exe "$root/neurorift.exe"
-          Get-ChildItem core_stage -Filter "mihomo-*.exe" | Select-Object -First 1 | ForEach-Object {
-            Copy-Item $_.FullName "$root/core/mihomo.exe"
-          }
+          Copy-Item core_stage/mihomo-windows-amd64.exe "$root/core/mihomo.exe"
+          # -compatible build: offline fallback for CPUs without AVX2 (#191).
+          Copy-Item core_stage/mihomo-windows-amd64-compatible.exe "$root/core/mihomo-compatible.exe"
           if (-not (Test-Path "$root/core/mihomo.exe")) { throw "mihomo.exe missing from archive" }
           # Issue #18: the zip IS the portable distribution — pre-place the
           # marker so an extracted zip keeps ALL state next to the exe.
@@ -240,10 +266,11 @@ jobs:
             -ldflags "-w -s -X github.com/neurorift/neurorift/internal/nr.Version=$VERSION" \
             -o build/bin/neurorift .
 
-      - name: Download mihomo core ($MIHOMO_TAG, direct release URL — no API)
+      - name: Download mihomo core ($MIHOMO_TAG, checksum-verified, direct release URL — no API)
         run: |
           curl -fsSL -o mihomo.gz \
             "https://github.com/MetaCubeX/mihomo/releases/download/$MIHOMO_TAG/mihomo-linux-amd64-$MIHOMO_TAG.gz"
+          echo "$MIHOMO_LINUX_GZ_SHA256  mihomo.gz" | sha256sum -c -
           mkdir -p core_stage
           gunzip -c mihomo.gz > core_stage/mihomo
           chmod +x core_stage/mihomo
@@ -277,6 +304,10 @@ jobs:
           retention-days: 3
 
   publish:
+    # The ONLY job with write access: it creates the release and uploads
+    # assets (#191 — least privilege; build jobs run contents:read).
+    permissions:
+      contents: write
     # Owner order 2026-12-22: macOS builds are retired permanently ("forget
     # about that mac os and never run that shit ever"). The macOS runner pool
     # repeatedly cancelled release jobs at provisioning time; no macOS
@@ -299,6 +330,10 @@ jobs:
           ls -l
           sha256sum NeuroRift-* | tee checksums.txt
           mv checksums.txt checksums-all-platforms.txt
+          # Windows-only subset under the old name: updaters shipped before
+          # #191 only know checksums-windows-x64.txt and would otherwise
+          # always skip their verification (#191).
+          grep 'windows-x64' checksums-all-platforms.txt > checksums-windows-x64.txt
 
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@v3
@@ -329,7 +364,8 @@ jobs:
             use system-proxy mode.
 
             SHA256 sums for every artifact are in
-            `checksums-all-platforms.txt`. Windows builds are unsigned —
+            `checksums-all-platforms.txt` (Windows-only subset in
+            `checksums-windows-x64.txt`). Windows builds are unsigned —
             SmartScreen may ask for confirmation; choose **More info → Run
             anyway** (see TROUBLESHOOTING.md). Full changes:
             [CHANGELOG.md](blob/main/docs/CHANGELOG.md).
@@ -339,3 +375,4 @@ jobs:
             out/NeuroRift-*-windows-x64.zip
             out/NeuroRift-*-linux-x64.tar.gz
             out/checksums-all-platforms.txt
+            out/checksums-windows-x64.txt
