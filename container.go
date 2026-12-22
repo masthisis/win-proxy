@@ -187,14 +187,7 @@ func NewContainer() (*Container, error) {
 	)
 	// Hooks (bridges.go): leave the OS proxy usable, stop the engine, quit.
 	ups.PreQuit = func() {
-		if st, err := platform.GetSystemProxy(); err == nil && st.Enabled {
-			_ = platform.SetSystemProxy(false, "", "")
-		}
-		// PAC mode must not outlive its listener (#15): a stale
-		// AutoConfigURL would slow every request until it times out.
-		if url, err := platform.GetPACAutoconfig(); err == nil && url != "" {
-			_ = platform.SetPACAutoconfig("")
-		}
+		releaseProxy(set.Get(), logger)
 		_ = eng.Stop()
 	}
 	ups.Quit = quitApp
@@ -238,6 +231,21 @@ func NewContainer() (*Container, error) {
 		}
 	}
 	return c, nil
+}
+
+// releaseProxy removes our system proxy or PAC URL and puts the user's own
+// settings back (#189). Neither may outlive us: they point at our ports.
+func (c *Container) releaseProxy() { releaseProxy(c.Settings.Get(), c.Log) }
+
+func releaseProxy(s settings.Settings, log *slog.Logger) {
+	if err := platform.SetSystemProxy(false, proxyServer(s), ""); err != nil {
+		log.Warn("could not release the system proxy", "err", err)
+	}
+}
+
+// proxyServer is the address our system proxy points at.
+func proxyServer(s settings.Settings) string {
+	return fmt.Sprintf("127.0.0.1:%d", s.Ports.Mixed)
 }
 
 // Close releases resources.

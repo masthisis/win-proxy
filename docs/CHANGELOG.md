@@ -13,6 +13,14 @@
   change that can't be saved is no longer half applied.
 - Backup restore checks its input more strictly.
 
+### Fixed: quitting could remove proxy settings that weren't ours (#189)
+
+- Quitting or switching the proxy off only removes what NeuroRift set. A
+  company proxy, another app's proxy or a PAC URL stays as it is.
+- If you had your own PAC URL, it comes back when NeuroRift's proxy goes off.
+- After a port change NeuroRift still recognises its own proxy, so it is no
+  longer left behind.
+
 ## v3.1.1 — the engine stays up through updates and crashes
 
 ### Fixed: the engine could stop, or claim to run when it didn't (#184)

@@ -265,7 +265,7 @@ func (s *SysService) GetSystemProxy() SysProxyState {
 // actually wanted on.
 func (s *SysService) SetSystemProxy(enabled bool) error {
 	sv := s.c.Settings.Get()
-	server := fmt.Sprintf("127.0.0.1:%d", sv.Ports.Mixed)
+	server := proxyServer(sv)
 	bypass := strings.Join(sv.BypassDomains, ";")
 	if err := platform.SetSystemProxy(enabled, server, bypass); err != nil {
 		return err
@@ -499,9 +499,7 @@ func (s *SysService) FactoryReset() error {
 		s.c.Log.Warn("factory reset: engine stop failed", "err", err)
 	}
 	// 2) release the OS proxy lease (restores the pre-lease state).
-	if st, err := platform.GetSystemProxy(); err == nil && st.Enabled {
-		_ = platform.SetSystemProxy(false, "", "")
-	}
+	s.c.releaseProxy()
 	// 3) delete user data + runtime state.
 	p := s.c.Paths
 	for _, path := range []string{p.Settings, p.Profiles, p.SpeedHistory} {

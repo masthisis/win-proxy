@@ -96,7 +96,7 @@ a bound signature changes.
 | `SetSystemProxy(enabled)` | – | LEGACY (#47): points WinINet at mixed port. Superseded by `SetProxyMode` (#15) — the UI no longer calls it; kept for compatibility |
 | `GetProxyGuardStatus()` | `proxyguard.Status` | `{armed, expectedOn, reappliedToday, lastReplay, lastAction?}` (#47) |
 | `GetProxyMode()` | `ProxyModeState` | OS proxy mode (#15): `{mode: "off"\|"system"\|"pac"\|""` (legacy), `pacPort` (actual listener port, 0=idle), `pacUrl` (AutoConfigURL when serving)} |
-| `SetProxyMode(mode)` | – | validates, persists `proxyMode` THEN applies: system → static proxy (+clears AutoConfigURL); pac → loopback PAC listener + AutoConfigURL (+clears ProxyEnable); off → both cleared. Emits `proxy:mode`. Exactly one OS switch is ever active |
+| `SetProxyMode(mode)` | – | validates, persists `proxyMode` THEN applies: system → static proxy (+clears AutoConfigURL); pac → loopback PAC listener + AutoConfigURL (+clears ProxyEnable); off → the user's own proxy and PAC settings are put back (#189). Emits `proxy:mode`. Exactly one OS switch is ever active |
 | `GetPACScript()` | `string` | user PAC body; `""` = built-in default (private ranges DIRECT, rest via mixed port) |
 | `SavePACScript(script)` | – | persists + hot-reloads the served PAC file; `""` resets to default; rejects scripts without `FindProxyForURL` and bodies >64 KiB |
 | `IsElevated()` | `bool` | TUN requires elevation |
@@ -152,12 +152,12 @@ and points WinINet at it via the per-user `AutoConfigURL` registry value — no 
 Invariants:
 
 - exactly one OS switch active at any time: enabling PAC clears `ProxyEnable`,
-  enabling the static proxy clears `AutoConfigURL`, `off` clears both;
+  enabling the static proxy clears `AutoConfigURL`, `off` puts back what the user had before (#189);
 - the proxy guard only guards system mode; in PAC mode it never applies
   the static proxy (including the `systemProxyOnStart` restore);
 - a busy configured port falls back to an ephemeral listener port for the
   session (logged; the configured value is never overwritten);
-- shutdown clears the AutoConfigURL so no request pays the dead-listener
+- shutdown removes our AutoConfigURL, never someone else's, so no request pays the dead-listener
   timeout after NeuroRift exits; the next launch restores PAC when
   `proxyMode == "pac"` before the window shows.
 

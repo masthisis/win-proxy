@@ -4,13 +4,13 @@ package main
 //
 // The tri-state mode (off | system | pac) lives in settings.ProxyMode; this
 // file owns APPLYING it:
-//   - system  → static WinINet proxy at the mixed port (existing path);
-//   - pac     → loopback PAC listener + AutoConfigURL, ProxyEnable cleared;
-//   - off     → both cleared.
+//   - system  → static WinINet proxy at the mixed port;
+//   - pac     → loopback PAC listener + AutoConfigURL;
+//   - off     → the user's own settings are put back (#189).
 //
-// Exactly one of the two OS switches is ever active: enabling one always
-// clears the other, so WinINet never flip-flops between AutoConfigURL and
-// ProxyServer. The proxy guard only guards system mode (Expected=false in
+// Exactly one of our two OS switches is ever active: the platform layer
+// switches the other off, so WinINet never flip-flops between AutoConfigURL
+// and ProxyServer. The proxy guard only guards system mode (Expected=false in
 // PAC mode — the guard's registry probe does not know about AutoConfigURL).
 //
 // Startup restore: applyProxyMode("pac") runs from NewContainer regardless
@@ -50,46 +50,33 @@ func (c *Container) applyProxyMode(mode string) error {
 		return fmt.Errorf("unknown proxy mode %q (want off|system|pac)", mode)
 	}
 	sv := c.Settings.Get()
-	server := fmt.Sprintf("127.0.0.1:%d", sv.Ports.Mixed)
+	server := proxyServer(sv)
 	bypass := strings.Join(sv.BypassDomains, ";")
 
+	// The new setting goes in before the PAC listener stops, so the OS never
+	// points at a dead one.
 	switch mode {
-	case "off":
+	case "off", "system":
+		on := mode == "system"
+		if err := platform.SetSystemProxy(on, server, bypass); err != nil {
+			return err
+		}
 		if err := c.PAC.Stop(); err != nil {
 			c.Log.Warn("pac listener stop failed", "err", err)
 		}
-		if err := platform.SetPACAutoconfig(""); err != nil {
-			return err
-		}
-		if err := platform.SetSystemProxy(false, "", ""); err != nil {
-			return err
-		}
-		c.ProxyGuard.SetExpected(false)
-	case "system":
-		if err := c.PAC.Stop(); err != nil {
-			c.Log.Warn("pac listener stop failed", "err", err)
-		}
-		if err := platform.SetPACAutoconfig(""); err != nil {
-			return err
-		}
-		if err := platform.SetSystemProxy(true, server, bypass); err != nil {
-			return err
-		}
-		c.ProxyGuard.SetExpected(true)
+		c.ProxyGuard.SetExpected(on)
 	case "pac":
-		if err := platform.SetSystemProxy(false, "", ""); err != nil {
-			return err
+		c.ProxyGuard.SetExpected(false)
+		err := c.startPAC()
+		if err == nil {
+			err = platform.SetPACAutoconfig(c.PAC.URL())
 		}
-		if err := c.startPAC(); err != nil {
-			return err
-		}
-		if err := platform.SetPACAutoconfig(c.PAC.URL()); err != nil {
-			// Listener is up but WinINet did not take the URL — stop the
-			// listener so nothing half-configured stays behind.
+		if err != nil {
+			// Leave nothing half configured behind.
+			c.releaseProxy()
 			_ = c.PAC.Stop()
 			return err
 		}
-		c.ProxyGuard.SetExpected(false)
 	}
 
 	c.Bus.Emit(nr.EventProxyMode, c.proxyModeState(mode))
@@ -103,7 +90,7 @@ func (c *Container) applyProxyMode(mode string) error {
 func (c *Container) startPAC() error {
 	sv := c.Settings.Get()
 	port := sv.PAC.Port
-	server := fmt.Sprintf("127.0.0.1:%d", sv.Ports.Mixed)
+	server := proxyServer(sv)
 	// Restart the listener when the configured port changed mid-flight.
 	if c.PAC.Running() && c.PAC.Port() != port {
 		if err := c.PAC.Stop(); err != nil {

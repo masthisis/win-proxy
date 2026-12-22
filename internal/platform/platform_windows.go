@@ -13,7 +13,6 @@ import (
 	"fmt"
 	"os/exec"
 	"syscall"
-	"time"
 
 	"golang.org/x/sys/windows"
 	"golang.org/x/sys/windows/registry"
@@ -25,32 +24,48 @@ const (
 	internetOptionRefresh         = 37
 )
 
-func setSystemProxy(enabled bool, server, bypass string) error {
+const noProxyBackend = "the Windows proxy settings are unavailable"
+
+func osProxy() proxyBackend { return winINetProxy{} }
+
+// winINetProxy is the per-user Internet Settings backend of the proxy lease
+// (lease.go). Every write is followed by a WinINet refresh, so running
+// programs notice it immediately.
+type winINetProxy struct{}
+
+// edit opens the settings key, runs f and refreshes WinINet.
+func (winINetProxy) edit(f func(k registry.Key) error) error {
 	k, err := registry.OpenKey(registry.CURRENT_USER, internetSettingsPath, registry.SET_VALUE)
 	if err != nil {
 		return fmt.Errorf("open internet settings: %w", err)
 	}
 	defer k.Close()
+	if err := f(k); err != nil {
+		return err
+	}
+	return notifyWinINet()
+}
 
-	if enabled {
-		// Lease the user's current settings: only record the FIRST enable
-		// (a snapshot already on disk holds the true pre-state) so repeated
-		// toggles cannot clobber it. Restore happens on disable / next boot.
-		if loadSnapshot() == nil {
-			prev, perr := getSystemProxy()
-			if perr != nil {
-				prev = SysProxyState{}
-			}
-			pac, _ := getPACAutoconfig()
-			saveSnapshot(ProxySnapshot{
-				TakenAt:     time.Now(),
-				OurServer:   server,
-				PrevEnabled: prev.Enabled,
-				PrevServer:  prev.Server,
-				PrevBypass:  prev.Bypass,
-				PrevPAC:     pac,
-			})
-		}
+func (winINetProxy) get() (SysProxyState, error) {
+	k, err := registry.OpenKey(registry.CURRENT_USER, internetSettingsPath, registry.QUERY_VALUE)
+	if err != nil {
+		return SysProxyState{}, err
+	}
+	defer k.Close()
+	// Absent values read as "" and 0: disabled.
+	enable, _, _ := k.GetIntegerValue("ProxyEnable")
+	server, _, _ := k.GetStringValue("ProxyServer")
+	bypass, _, _ := k.GetStringValue("ProxyOverride")
+	return SysProxyState{Enabled: enable == 1, Server: server, Bypass: bypass}, nil
+}
+
+func (w winINetProxy) preState() (SysProxyState, []ServiceSnapshot) {
+	st, _ := w.get()
+	return st, nil
+}
+
+func (w winINetProxy) apply(server, bypass string) error {
+	return w.edit(func(k registry.Key) error {
 		if err := k.SetStringValue("ProxyServer", server); err != nil {
 			return err
 		}
@@ -59,57 +74,31 @@ func setSystemProxy(enabled bool, server, bypass string) error {
 				return err
 			}
 		}
-		if err := k.SetDWordValue("ProxyEnable", 1); err != nil {
-			return err
-		}
-		return notifyWinINet()
-	}
-	return restoreProxyFromSnapshot()
+		return k.SetDWordValue("ProxyEnable", 1)
+	})
 }
 
-// restoreProxyFromSnapshot is the disable path: when we hold a lease and
-// the registry still carries OUR values, the user's pre-NeuroRift settings
-// are written back verbatim (a foreign proxy that took over meanwhile is
-// left untouched). No lease = legacy plain disable.
-func restoreProxyFromSnapshot() error {
-	k, kerr := registry.OpenKey(registry.CURRENT_USER, internetSettingsPath, registry.SET_VALUE)
-	if kerr != nil {
-		return fmt.Errorf("open internet settings: %w", kerr)
-	}
-	defer k.Close()
-	snap := loadSnapshot()
-	if snap == nil {
-		return k.SetDWordValue("ProxyEnable", 0)
-	}
-	cur, _ := getSystemProxy()
-	if !restoreDecision(cur, snap) {
-		clearSnapshot() // foreign proxy is live — keep it, drop our lease
-		return k.SetDWordValue("ProxyEnable", 0)
-	}
-	if snap.PrevServer != "" {
-		if err := k.SetStringValue("ProxyServer", snap.PrevServer); err != nil {
-			return err
-		}
-	} else if cur.Server == snap.OurServer {
-		// There was no user proxy before us: blank our entry out again.
-		if err := k.SetStringValue("ProxyServer", ""); err != nil {
-			return err
-		}
-	}
-	if snap.PrevBypass != "" {
-		if err := k.SetStringValue("ProxyOverride", snap.PrevBypass); err != nil {
-			return err
-		}
-	} else if cur.Bypass != "" {
-		if err := k.SetStringValue("ProxyOverride", ""); err != nil {
-			return err
-		}
-	}
-	if err := k.SetDWordValue("ProxyEnable", boolDword(snap.PrevEnabled)); err != nil {
+func (w winINetProxy) clear() error {
+	return w.edit(func(k registry.Key) error { return k.SetDWordValue("ProxyEnable", 0) })
+}
+
+func (w winINetProxy) restore(snap *ProxySnapshot) error {
+	cur, err := w.get()
+	if err != nil {
 		return err
 	}
-	clearSnapshot()
-	return notifyWinINet()
+	return w.edit(func(k registry.Key) error {
+		// PAC mode only switches the static proxy off and leaves its values.
+		if snap.PrevEnabled || (snap.OurServer != "" && cur.Server == snap.OurServer) {
+			if err := k.SetStringValue("ProxyServer", snap.PrevServer); err != nil {
+				return err
+			}
+			if err := k.SetStringValue("ProxyOverride", snap.PrevBypass); err != nil {
+				return err
+			}
+		}
+		return k.SetDWordValue("ProxyEnable", boolDword(snap.PrevEnabled))
+	})
 }
 
 func boolDword(b bool) uint32 {
@@ -119,82 +108,30 @@ func boolDword(b bool) uint32 {
 	return 0
 }
 
-// recoverSystemProxy runs once at boot: a surviving lease means the last
-// session enabled our proxy and died before disabling it (crash, force
-// kill). Put the user's original settings back; a foreign proxy that took
-// over in the meantime is respected and the lease simply dropped.
-func recoverSystemProxy() error {
-	snap := loadSnapshot()
-	if snap == nil {
-		return nil
-	}
-	cur, err := getSystemProxy()
-	if err != nil {
-		return err
-	}
-	if !restoreDecision(cur, snap) {
-		clearSnapshot()
-		return nil
-	}
-	if err := setSystemProxy(false, snap.OurServer, ""); err != nil {
-		return err
-	}
-	// The PAC URL must not outlive a crashed session either.
-	if snap.PrevPAC == "" {
-		if url, err := getPACAutoconfig(); err == nil && url != "" {
-			_ = setPACAutoconfig("")
-		}
-	}
-	return nil
-}
-
-func getSystemProxy() (SysProxyState, error) {
-	k, err := registry.OpenKey(registry.CURRENT_USER, internetSettingsPath, registry.QUERY_VALUE)
-	if err != nil {
-		return SysProxyState{}, err
-	}
-	defer k.Close()
-	enable, _, err := k.GetIntegerValue("ProxyEnable")
-	if err != nil {
-		// Absent value = disabled.
-		return SysProxyState{}, nil
-	}
-	server, _, _ := k.GetStringValue("ProxyServer")
-	bypass, _, _ := k.GetStringValue("ProxyOverride")
-	return SysProxyState{Enabled: enable == 1, Server: server, Bypass: bypass}, nil
-}
-
-// setPACAutoconfig writes or deletes the per-user AutoConfigURL. Windows
-// honors it immediately after a WinINet refresh; PAC and static proxy are
-// mutually exclusive — callers clear one before enabling the other (#15).
-func setPACAutoconfig(url string) error {
-	k, err := registry.OpenKey(registry.CURRENT_USER, internetSettingsPath, registry.SET_VALUE|registry.QUERY_VALUE)
-	if err != nil {
-		return fmt.Errorf("open internet settings: %w", err)
-	}
-	defer k.Close()
-	if url == "" {
-		if err := k.DeleteValue("AutoConfigURL"); err != nil &&
-			!errors.Is(err, registry.ErrNotExist) && !errors.Is(err, syscall.ERROR_FILE_NOT_FOUND) {
-			return err
-		}
-	} else if err := k.SetStringValue("AutoConfigURL", url); err != nil {
-		return err
-	}
-	return notifyWinINet()
-}
-
-func getPACAutoconfig() (string, error) {
+// pacGet reads AutoConfigURL ("" when no PAC is configured).
+func (winINetProxy) pacGet() (string, error) {
 	k, err := registry.OpenKey(registry.CURRENT_USER, internetSettingsPath, registry.QUERY_VALUE)
 	if err != nil {
 		return "", err
 	}
 	defer k.Close()
 	url, _, err := k.GetStringValue("AutoConfigURL")
-	if err != nil {
-		return "", nil // absent value = no PAC configured
+	if errors.Is(err, registry.ErrNotExist) {
+		return "", nil
 	}
-	return url, nil
+	return url, err
+}
+
+func (w winINetProxy) pacSet(url string) error {
+	return w.edit(func(k registry.Key) error {
+		if url != "" {
+			return k.SetStringValue("AutoConfigURL", url)
+		}
+		if err := k.DeleteValue("AutoConfigURL"); err != nil && !errors.Is(err, registry.ErrNotExist) {
+			return err
+		}
+		return nil
+	})
 }
 
 // notifyWinINet pokes WinINet so the proxy change takes effect immediately.
