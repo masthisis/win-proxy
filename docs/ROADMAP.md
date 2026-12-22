@@ -220,75 +220,54 @@ mihomo core via gomobile in front of Android `VpnService`; desktop roadmap
 (#14–#19) first. Interim: any mihomo-based Android client works with the
 same subscriptions.
 
-## Agent-filed backlog (after the user-requested set, or as small
-companion items when a cycle has capacity left)
+## Agent-filed backlog
 
-- **#175 — auto-group node filtering** (filter/exclude-filter regexes
-  on the generated routing groups; FlClash / CVR parity) — filed
-  2026-12-18 after verifying no `filter`/`exclude-filter` exists anywhere
-  in the tree; schema verified from wiki.metacubex.one/en/config/
-  proxy-groups (filter/exclude-filter apply to `use` provider groups,
-  exclude-type does not — documented limitation); hidden speed-test group
-  stays include-all so Test Center parity (#42) holds; byte-identical
-  output when the filter fields are empty.
-- **#176 — TUN advanced surface** (mips stack, MTU, strict-route,
-  dns-mode, EIN, congestion-controller, route-exclude-address) — filed
-  2026-12-18 after verifying `settings.Tun` is `{Enable, Stack}` only and
-  `tunBlock()` hardcodes auto-route/auto-redirect/dns-hijack; full field
-  list verified from wiki.metacubex.one/en/config/inbound/tun (mips is
-  now the wiki-recommended stack; strict-route adds Windows DNS-leak
-  firewall rules with a VirtualBox caveat → opt-in; congestion-controller
-  is mips-only); byte-identical output when untouched.
-- **#172 — one-click import via URL scheme** (neurorift:// own handler +
-  opt-in clash://install-config; Verge Rev / FlClash / v2rayN parity) —
-  filed 2026-12-18 after verifying no URL-scheme handling exists anywhere
-  in the tree; scheme format + registry pattern verified from
-  clashvergerev.com/en/guide/url_schemes; activation forwarding reuses the
-  #32-fixed single-instance event window (WM_COPYDATA on the FindWindow-
-  visible hidden window); clash:// registration default OFF so we never
-  hijack another client's handler; confirmation dialog always runs.
-- **#155 — LAN sharing hardening** (authentication / IP allowlist for
-  allow-lan, open-relay risk today) — filed 2026-12-01 after verifying the
-  repo emits `bind-address: "*"` with NO authentication/lan-allowed-ips
-  anywhere; full mihomo schema (lan-allowed-ips, lan-disallowed-ips,
-  authentication, skip-auth-prefixes) from wiki.metacubex.one/en/config/
-  general on the issue; mode-none keeps today's output byte-identical.
-- **#152 — DNS override panel** (nameserver-policy / hosts / fake-ip-filter
-  editor, Clash Verge Rev + v2rayN parity) — filed 2026-12-01 with the full
-  verified schema from wiki.metacubex.one/en/config/dns (nameserver-policy
-  domain/geosite/rule-set forms, fallback-filter, hosts, fake-ip-filter
-  modes). Split DNS is the top power-feature gap for the #131 preset
-  audiences; configgen splices the user block only when the master toggle is
-  on (byte-identical output when off).
-- **#153 — global hotkeys** (toggle system proxy / TUN / show-hide window,
-  v2rayN parity) — filed 2026-12-01; Windows RegisterHotKey + bus dispatch
-  through the existing tray-action paths, macOS Carbon / Linux XGrabKey
-  paths, conflict surfacing, unregisters on exit.
-- **#119 — schedule-based routing** (time-window actions: profiles/mode/
-  scripts; filed 2026-11-25 as the #17 follow-up — verified mihomo has no
-  time-based rule type, so time routing must be client-side; acceptance
-  criteria incl. DST tests and wake-recovery on the issue).
-- **#114 — per-profile enhancement chain** (YAML merge docs + config
-  scripts, Clash Verge Rev parity) — filed 2026-11-25 with a full plan
-  (merge semantics, goja sandbox, configgen hook, two-layer validation).
-  Refined 2026-12-02: CVR's exact merge semantics verified from their
-  main-branch source (deep merge with dns-shallow-extend + hosts-replace
-  exceptions; prepend-/append-/delete-by-name sequence operators with
-  auto-add-to-first-select-group; chain order merge→script→rules→proxies→
-  groups→global merge→global script). The last big config-shaping gap vs
-  competitors.
-- **#115 — rule-providers management** (mihomo rule-sets .mrs/yaml/text +
-  RULE-SET rules GUI) — filed 2026-11-25, schema verified against
-  mihomo v1.19.34 rules/provider/parse.go; carries health badges via the
-  provider API.
-- **#100 — TLS ClientHello fragmentation** — no mihomo support; Xray-core
-  only, sidecar/upstream paths documented on the issue.
-- **#108 — per-proxy traffic accounting** (mihomo external controller
-  surface; v2rayN server-statistics parity).
-- **#76 — pause traffic sampling / chart work while the window is hidden**
-  (frontend-only; Clash Verge Rev's CPU fix). Visibility-gated ring-buffer
-  pushes in `store.ts`.
+> **2026-12-23 — backlog sweep shipped.** Owner order "resolve all the
+> issues and merge all the prs — no issue or PR stays open after you are
+> done": the whole implementable research backlog went out in **#182**
+> (merged as 530ea98) and the last two bugs in **#195** / **#196**. Every
+> issue and PR on the repository is closed; nothing is left open.
 
+Shipped from the research backlog (all closed, links point at the plan that
+was implemented):
+
+- **#175 — auto-group node filtering**: filter/exclude-filter regexes on the
+  generated Auto Select group, regex-validated at save; byte-identical
+  output when the fields are empty.
+- **#176 — TUN advanced surface**: mtu / strict-route / endpoint-independent-
+  nat / congestion-controller / route-exclude-address (dns-mode and mips
+  stayed out per the schema caveats on the issue); defaults byte-stable.
+- **#172 — one-click import via URL scheme**: `neurorift://` handler, opt-in
+  `clash://install-config` (never hijacks another client), URL forwarded
+  through the single-instance WM_COPYDATA channel, first-launch import.
+- **#155 — LAN sharing hardening**: lan-allowed-ips / lan-disallowed-ips /
+  authentication / skip-auth-prefixes, emitted only with allow-lan.
+- **#152 — DNS override surface**: hosts, nameserver-policy, extra
+  fake-ip-filter entries behind one shared builder on both generation paths.
+- **#153 — global hotkeys**: RegisterHotKey on a dedicated pump thread —
+  proxy / TUN / show-hide / mode-cycle; re-applied on settings change,
+  invalid combos dropped, never fatal.
+- **#119 — schedule-based routing**: edge-triggered time-window actions
+  (switch-profile / set-mode) with midnight-wrapping windows and
+  retry-on-failure (`internal/schedule`).
+- **#114 — per-profile enhancement chain**: YAML merge doc (prepend/append
+  rules|proxies|proxy-groups + top-level overrides), applied LAST, fails
+  closed on malformed input.
+- **#115 — rule-providers management**: provider emission on both generation
+  paths plus RULE-SET rules with stale-target filtering — a dangling
+  reference can never reach the core (v3.0.1 stability contract).
+
+Closed earlier with their outcomes on the issue:
+
+- **#100 — TLS ClientHello fragmentation**: decided NON-GOAL for the
+  client (mihomo has no TLS-fragment dialer; Xray-core only) — upstream
+  watch documented on the issue.
+- **#108 — per-proxy traffic accounting**: verified feasible from the
+  live `/connections` delta totals; outcome documented on the issue.
+- **#76 — pause sampling while the window is hidden**: shipped in #80.
+
+The queue is empty again. New gaps discovered in future cycles get filed as
+`research` + `enhancement` and stay backlog until the owner says implement.
 ## Non-goals
 
 - Converting sing-box groups/route rules (nodes only, per #16 decision).

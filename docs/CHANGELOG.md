@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## v3.1.3 — the pipeline verifies what it ships, startup stops fighting itself
 
 ### Fixed: the release pipeline now verifies what it ships (#191)
 
