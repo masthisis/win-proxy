@@ -173,8 +173,23 @@ func acquire(log *slog.Logger) error {
 
 	log.Warn("single-instance: previous instance is unresponsive; recovering",
 		"action", "terminating zombie and taking over")
-	terminateZombie(log)
+	killed := terminateZombie(log)
 
+	if !killed {
+		// Issue #185: not a single kill attempt landed, so the holder is
+		// ALIVE and beyond our reach — elevated, another session, or running
+		// under an unrecognized image name. Waiting the full 8 s cannot free
+		// the mutex (a dead process releases it immediately; a live one
+		// never will), so fail fast to the caller's recovery dialog instead
+		// of stalling startup for eight seconds first.
+		log.Warn("single-instance: holder survived every kill attempt",
+			"conclusion", "holder is alive and cannot be terminated from here")
+		return fmt.Errorf("%w: %w", ErrLockHeld, err)
+	}
+
+	// At least one holder died: its handles may take a moment to close.
+	// Retry for a bounded window (issue #185: only when a kill SUCCEEDED —
+	// otherwise the loop below just burned eight seconds on a live holder).
 	deadline := time.Now().Add(8 * time.Second)
 	for {
 		h, err = windows.CreateMutex(nil, false, windows.StringToUTF16Ptr(mutexName))
@@ -258,8 +273,11 @@ func notifyRunningInstance(log *slog.Logger) bool {
 
 // terminateZombie kills the unresponsive previous instance: first via the
 // event window's owning process, then — as a fallback — any process running
-// our executable image that is not us.
-func terminateZombie(log *slog.Logger) {
+// our executable image that is not us. Returns true when at least one
+// terminate call actually landed (the caller only waits for handle teardown
+// in that case — issue #185).
+func terminateZombie(log *slog.Logger) bool {
+	killedAny := false
 	cls, _ := syscall.UTF16PtrFromString(eventClassName())
 	title, _ := syscall.UTF16PtrFromString(eventWindowName())
 	if hwnd, _, _ := procFindWindowW.Call(
@@ -270,7 +288,7 @@ func terminateZombie(log *slog.Logger) {
 		procGetWindowThreadProcessID.Call(hwnd, uintptr(unsafe.Pointer(&pid)))
 		if pid != 0 && int(pid) != os.Getpid() {
 			if killProcess(log, int(pid), "event-window owner") {
-				return
+				return true
 			}
 		}
 	}
@@ -285,12 +303,12 @@ func terminateZombie(log *slog.Logger) {
 	}
 	if image == "" {
 		log.Warn("single-instance: cannot resolve executable name for fallback sweep")
-		return
+		return false
 	}
 	snap, err := windows.CreateToolhelp32Snapshot(windows.TH32CS_SNAPPROCESS, 0)
 	if err != nil {
 		log.Error("single-instance: cannot snapshot processes", "err", err)
-		return
+		return false
 	}
 	defer windows.CloseHandle(snap)
 
@@ -298,18 +316,21 @@ func terminateZombie(log *slog.Logger) {
 	entry.Size = uint32(unsafe.Sizeof(entry))
 	if err := windows.Process32First(snap, &entry); err != nil {
 		log.Error("single-instance: Process32First failed", "err", err)
-		return
+		return false
 	}
 	for {
 		name := strings.ToLower(windows.UTF16ToString(entry.ExeFile[:]))
 		if int(entry.ProcessID) != self && (name == image || isOurImage(name)) {
 			log.Warn("single-instance: fallback sweep candidate", "pid", entry.ProcessID, "name", name)
-			killProcess(log, int(entry.ProcessID), "same-image process")
+			if killProcess(log, int(entry.ProcessID), "same-image process") {
+				killedAny = true
+			}
 		}
 		if err := windows.Process32Next(snap, &entry); err != nil {
 			break
 		}
 	}
+	return killedAny
 }
 
 // isOurImage matches renamed or portable copies (neurorift-1.11.exe,

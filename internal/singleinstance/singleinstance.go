@@ -45,3 +45,10 @@ var ErrAlreadyRunning = errors.New("another NeuroRift instance is already runnin
 // another session, where OpenProcess(PROCESS_TERMINATE) is denied. The caller
 // should offer the user a recovery choice instead of dying (issue #89).
 var ErrLockHeld = errors.New("single-instance lock held by a process we cannot terminate")
+
+// ErrUserAborted marks the recovery-dialog outcome where the USER chose to
+// exit (startup_windows.go recoverSingleInstance). It never reaches a fatal
+// report: a user decline is a decision, not a defect — filing it as one
+// auto-opened a GitHub issue for every abort (issue #185). main() exits
+// quietly instead; the crash log keeps the details.
+var ErrUserAborted = errors.New("single-instance recovery aborted by the user")

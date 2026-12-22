@@ -97,7 +97,8 @@ func recoverSingleInstance(cl *crashLog, cause error) error {
 		choice := messageBox(
 			"NeuroRift could not take over the single-instance lock:\r\n\r\n"+
 				cause.Error()+
-				"\r\n\r\nThe other instance may be running as administrator."+
+				"\r\n\r\nThe other instance is likely running as administrator or in"+
+				" another Windows session."+
 				"\r\nClose it (Task Manager) and press Retry, press Ignore to start"+
 				" anyway (the stuck instance stays), or press Abort to exit.",
 			"NeuroRift", mbAbortRetryIgnore|mbIconWarning)
@@ -120,7 +121,14 @@ func recoverSingleInstance(cl *crashLog, cause error) error {
 				"", map[string]string{"cause": cause.Error()})
 			return nil
 		default: // Abort or dialog dismissed
-			return cause
+			// Issue #185: a user decline is a decision, not a
+			// defect. The recovery dialog above already explained
+			// the situation and the crash log holds the details —
+			// exit WITHOUT a second dialog and without auto-filing
+			// a fatal problem report (those used to land on the
+			// issue tracker as spurious bug reports).
+			cl.Printf("single-instance: the user chose to abort startup")
+			return fmt.Errorf("%w: %w", singleinstance.ErrUserAborted, cause)
 		}
 	}
 	return cause

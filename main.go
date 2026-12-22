@@ -220,6 +220,13 @@ func main() {
 				cl.Printf("NeuroRift is already running; asked it to show its window — exiting")
 				return
 			}
+			if errors.Is(err, singleinstance.ErrUserAborted) {
+				// Issue #185: the user pressed Abort on the recovery dialog —
+				// a decision, not a defect. No fatal report (those auto-filed
+				// spurious GitHub issues), no second dialog; the crash log
+				// already holds the details.
+				return
+			}
 			startupFatal(cl, nil, fmt.Errorf("single-instance: %w", err))
 		}
 	}
