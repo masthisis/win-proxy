@@ -20,7 +20,11 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest]
+        # Owner order 2026-12-22: macOS is retired from CI permanently — the
+        # macOS runner pool repeatedly cancelled jobs at provisioning time.
+        # Linux coverage runs on ubuntu-latest; Windows-specific behavior is
+        # covered by the Build (Windows x64) job below.
+        os: [ubuntu-latest]
     runs-on: ${{ matrix.os }}
     steps:
       - name: Checkout
@@ -54,9 +58,9 @@ jobs:
 
       - name: Vet (native platform backends — issue #19)
         run: |
-          # The per-OS platform layer (linux on the ubuntu leg, darwin on the
-          # macOS leg) compiles and vets natively; the full native build of
-          # the webview shell is proven by the Release workflow's per-OS jobs.
+          # The per-OS platform layer (linux on the ubuntu leg) compiles and
+          # vets natively; the full native build of the webview shell is
+          # proven by the Release workflow's per-OS jobs.
           CGO_ENABLED=0 go vet -unsafeptr=false ./internal/...
 
       - name: Unit tests
