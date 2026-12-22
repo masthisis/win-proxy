@@ -31,6 +31,7 @@ Comparison against the tools NeuroRift replaces or borrows from.
 | Import from URL | ✅ | ✅ | ✅ |
 | Per-subscription fetch User-Agent | ❌ | 🟡 global only | ✅ (#75) |
 | Import from clipboard | 🟡 | ✅ | ✅ |
+| **Find proxies shared on the local network (e.g. v2rayNG on a phone hotspot)** | ❌ | ❌ | ✅ (#181) |
 | Import local file (Clash YAML / sing-box JSON / wg-quick .conf) | ✅ | ❌ | ✅ |
 | Import QR image / scan screen for a subscription | ❌ | ✅ | ✅ (#102) |
 | **Share any node as link + QR (incl. wg-quick export)** | 🟡 (QR only) | ✅ | ✅ (#102) |

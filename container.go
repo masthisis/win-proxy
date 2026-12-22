@@ -19,6 +19,7 @@ import (
 
 	"github.com/neurorift/neurorift/internal/appmeta"
 	"github.com/neurorift/neurorift/internal/bus"
+	"github.com/neurorift/neurorift/internal/discovery"
 	"github.com/neurorift/neurorift/internal/engine"
 	"github.com/neurorift/neurorift/internal/failover"
 	"github.com/neurorift/neurorift/internal/nettest"
@@ -99,6 +100,10 @@ type Container struct {
 	// PAC serves the loopback PAC file for proxy mode "pac" (#15);
 	// orchestration (registry, mode switching) lives in service_pac.go.
 	PAC *pacserve.Server
+	// Discovery suggests proxies found on the local network (#181);
+	// LANConnect saves and activates an accepted one.
+	Discovery  *discovery.Manager
+	LANConnect *discovery.Connector
 
 	Log     *slog.Logger
 	ring    *logRing
@@ -212,11 +217,16 @@ func NewContainer() (*Container, error) {
 		reporting.ConfigureSecrets(set.Get().ControllerSecret, set.Get().Reporting.GithubToken)
 	})
 
+	disc := discovery.NewManager(set, b, logger)
+	lanConnect := &discovery.Connector{Discovery: disc, Profiles: profs, Engine: eng, NetTest: nt}
+	disc.Usage = lanConnect.Usage
+
 	pacSrv := pacserve.New(logger)
 	c := &Container{
 		Paths: paths, Bus: b, Settings: set, Profiles: profs,
 		Engine: eng, NetTest: nt, History: hist, Watchdog: wd,
 		Updates: ups, Reports: rpt, ProxyGuard: pg, PAC: pacSrv,
+		Discovery: disc, LANConnect: lanConnect,
 		Log: logger, ring: ring, logFile: logFile,
 	}
 	// PAC restore (#15): the listener + AutoConfigURL must exist before
@@ -268,6 +278,7 @@ func (c *Container) StartBackground(parent context.Context) context.CancelFunc {
 	go c.Updates.Run(ctx)
 	go c.Reports.Run(ctx)
 	go c.ProxyGuard.Run(ctx)
+	go c.Discovery.Run(ctx)
 
 	// Auto-connect: start the engine with the last active profile.
 	if c.Settings.Get().AutoConnect {

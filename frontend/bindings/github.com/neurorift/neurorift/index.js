@@ -5,6 +5,7 @@
 import * as AppService from "./appservice.js";
 import * as BackupService from "./backupservice.js";
 import * as CoreService from "./coreservice.js";
+import * as DiscoveryService from "./discoveryservice.js";
 import * as GeoService from "./geoservice.js";
 import * as ProfileService from "./profileservice.js";
 import * as ProxyService from "./proxyservice.js";
@@ -17,6 +18,7 @@ export {
     AppService,
     BackupService,
     CoreService,
+    DiscoveryService,
     GeoService,
     ProfileService,
     ProxyService,

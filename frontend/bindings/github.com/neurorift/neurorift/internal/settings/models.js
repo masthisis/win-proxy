@@ -127,6 +127,40 @@ export class DNS {
 }
 
 /**
+ * Discovery configures the search for proxies on the local network (#181).
+ */
+export class Discovery {
+    /**
+     * Creates a new Discovery instance.
+     * @param {Partial<Discovery>} [$$source = {}] - The source object to create the Discovery.
+     */
+    constructor($$source = {}) {
+        if (!("disabled" in $$source)) {
+            /**
+             * Disabled turns automatic scanning off. The flag is inverted on
+             * purpose: documents written before #181 load as "on", and a saved
+             * "off" can never be mistaken for a missing block.
+             * @member
+             * @type {boolean}
+             */
+            this["disabled"] = false;
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new Discovery instance from a string or object.
+     * @param {any} [$$source = {}]
+     * @returns {Discovery}
+     */
+    static createFrom($$source = {}) {
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        return new Discovery(/** @type {Partial<Discovery>} */($$parsedSource));
+    }
+}
+
+/**
  * Failover configures the automatic node-switching watchdog.
  */
 export class Failover {
@@ -1092,6 +1126,14 @@ export class Settings {
              */
             this["updates"] = (new Updates());
         }
+        if (!("discovery" in $$source)) {
+            /**
+             * LAN proxy discovery (#181)
+             * @member
+             * @type {Discovery}
+             */
+            this["discovery"] = (new Discovery());
+        }
         if (!("reporting" in $$source)) {
             /**
              * @member
@@ -1155,7 +1197,8 @@ export class Settings {
         const $$createField27_0 = $$createType23;
         const $$createField28_0 = $$createType24;
         const $$createField29_0 = $$createType25;
-        const $$createField31_0 = $$createType0;
+        const $$createField30_0 = $$createType26;
+        const $$createField32_0 = $$createType0;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("ports" in $$parsedSource) {
             $$parsedSource["ports"] = $$createField7_0($$parsedSource["ports"]);
@@ -1217,14 +1260,17 @@ export class Settings {
         if ("updates" in $$parsedSource) {
             $$parsedSource["updates"] = $$createField27_0($$parsedSource["updates"]);
         }
+        if ("discovery" in $$parsedSource) {
+            $$parsedSource["discovery"] = $$createField28_0($$parsedSource["discovery"]);
+        }
         if ("reporting" in $$parsedSource) {
-            $$parsedSource["reporting"] = $$createField28_0($$parsedSource["reporting"]);
+            $$parsedSource["reporting"] = $$createField29_0($$parsedSource["reporting"]);
         }
         if ("window" in $$parsedSource) {
-            $$parsedSource["window"] = $$createField29_0($$parsedSource["window"]);
+            $$parsedSource["window"] = $$createField30_0($$parsedSource["window"]);
         }
         if ("bypassDomains" in $$parsedSource) {
-            $$parsedSource["bypassDomains"] = $$createField31_0($$parsedSource["bypassDomains"]);
+            $$parsedSource["bypassDomains"] = $$createField32_0($$parsedSource["bypassDomains"]);
         }
         return new Settings(/** @type {Partial<Settings>} */($$parsedSource));
     }
@@ -1642,5 +1688,6 @@ const $$createType20 = Geo.createFrom;
 const $$createType21 = UI.createFrom;
 const $$createType22 = ProxyGuard.createFrom;
 const $$createType23 = Updates.createFrom;
-const $$createType24 = Reporting.createFrom;
-const $$createType25 = WindowGeometry.createFrom;
+const $$createType24 = Discovery.createFrom;
+const $$createType25 = Reporting.createFrom;
+const $$createType26 = WindowGeometry.createFrom;

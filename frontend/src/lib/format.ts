@@ -116,6 +116,7 @@ export function relTimeKey(
 export function sourceHost(source: string): string {
   if (!source) return "—";
   if (source === "clipboard") return "clipboard";
+  if (source === "lan") return "LAN";
   try {
     const u = new URL(source);
     return u.host || u.protocol.replace(":", "");

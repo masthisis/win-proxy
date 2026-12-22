@@ -590,6 +590,29 @@ const en: Record<string, string> = {
   "guard.reappliedToast": "System proxy was overwritten by another app and has been restored ({n}× today)",
   "guard.killswitchToast": "Engine stopped — the system proxy was removed (kill-switch)",
   "toast.sysProxyNeedsEngine": "Start the engine before enabling the system proxy",
+
+  // ---- LAN proxy discovery (#181) ----
+  "discovery.title": "Proxy found on your network",
+  "discovery.gateway": "hotspot / router",
+  "discovery.device": "device on this network",
+  "discovery.tcpOnly": "TCP only",
+  "discovery.addConnect": "Add and connect",
+  "discovery.connect": "Connect",
+  "discovery.addOnly": "Add only",
+  "discovery.dismiss": "Dismiss",
+  "discovery.username": "Username",
+  "discovery.password": "Password",
+  "discovery.inUse": "In use",
+  "discovery.noInternet": "No internet through this proxy",
+  "discovery.added": "“{node}” saved in LAN proxies",
+  "discovery.connected": "Connected through {id}",
+  "discovery.connectedIdle": "{id} is ready. Turn on System Proxy or TUN to use it on this computer.",
+  "discovery.scan": "Scan network",
+  "discovery.scanning": "Scanning network…",
+  "discovery.scanHint": "Look for HTTP and SOCKS proxies on this network. Can take over a minute.",
+  "discovery.none": "No proxy found. On the phone, open the proxy app and turn on LAN sharing (v2rayNG: “Allow connections from the LAN”), then scan again.",
+  "discovery.setting": "Suggest proxies found on my network",
+  "discovery.settingDesc": "Checks the hotspot or router, and other devices on the network, for shared HTTP and SOCKS proxies such as v2rayNG on a phone. Proxies it finds are tested with the latency-test URL.",
 };
 
 const fa: Record<string, string> = {
@@ -1173,6 +1196,29 @@ const fa: Record<string, string> = {
   "guard.reappliedToast": "پروکسی سیستم توسط برنامه دیگری بازنویسی شد و بازگردانی شد ({n} بار امروز)",
   "guard.killswitchToast": "موتور متوقف شد — پروکسی سیستم حذف شد (کلید قطع)",
   "toast.sysProxyNeedsEngine": "پیش از فعال‌سازی پروکسی سیستم، موتور را راه‌اندازی کنید",
+
+  // ---- LAN proxy discovery (#181) ----
+  "discovery.title": "پروکسی در شبکه شما پیدا شد",
+  "discovery.gateway": "هات‌اسپات / روتر",
+  "discovery.device": "دستگاهی در همین شبکه",
+  "discovery.tcpOnly": "فقط TCP",
+  "discovery.addConnect": "افزودن و اتصال",
+  "discovery.connect": "اتصال",
+  "discovery.addOnly": "فقط افزودن",
+  "discovery.dismiss": "نادیده گرفتن",
+  "discovery.username": "نام کاربری",
+  "discovery.password": "رمز عبور",
+  "discovery.inUse": "در حال استفاده",
+  "discovery.noInternet": "این پروکسی به اینترنت دسترسی ندارد",
+  "discovery.added": "«{node}» در LAN proxies ذخیره شد",
+  "discovery.connected": "اتصال از طریق {id} برقرار شد",
+  "discovery.connectedIdle": "{id} آماده است. برای استفاده در این رایانه، پروکسی سیستم یا TUN را روشن کنید.",
+  "discovery.scan": "اسکن شبکه",
+  "discovery.scanning": "در حال اسکن شبکه…",
+  "discovery.scanHint": "جستجوی پروکسی‌های HTTP و SOCKS در این شبکه. ممکن است بیش از یک دقیقه طول بکشد.",
+  "discovery.none": "پروکسی پیدا نشد. در گوشی، برنامه پروکسی را باز کنید و اشتراک‌گذاری در شبکه محلی را روشن کنید (در v2rayNG گزینه «Allow connections from the LAN»)، سپس دوباره اسکن کنید.",
+  "discovery.setting": "پیشنهاد پروکسی‌های پیداشده در شبکه من",
+  "discovery.settingDesc": "هات‌اسپات یا روتر و دستگاه‌های دیگر شبکه را برای پروکسی‌های HTTP و SOCKS اشتراکی، مانند v2rayNG روی گوشی، بررسی می‌کند. پروکسی‌های پیداشده با آدرس تست تأخیر آزمایش می‌شوند.",
 };
 
 const dicts: Record<Lang, Record<string, string>> = { en, fa };

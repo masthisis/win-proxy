@@ -223,8 +223,9 @@ func main() {
 			application.NewService(&SysService{c: container}),
 			application.NewService(&UpdateService{c: container}),
 			application.NewService(&ReportService{c: container}),
-			application.NewService(&BackupService{c: container}), // one-file backup (#132)
-			application.NewService(&GeoService{}),                // static country dataset (#122)
+			application.NewService(&BackupService{c: container}),    // one-file backup (#132)
+			application.NewService(&DiscoveryService{c: container}), // LAN proxies (#181)
+			application.NewService(&GeoService{}),                   // static country dataset (#122)
 		},
 		Assets: application.AssetOptions{
 			Handler: application.AssetFileServerFS(assets),
@@ -320,6 +321,8 @@ func forwardEvents(c *Container, app *application.App) {
 		nr.EventProxyGuard,
 		// Issue #15: proxy mode switches keep tray + Settings in sync.
 		nr.EventProxyMode,
+		// Issue #181: proxies found on the local network.
+		nr.EventDiscovery,
 	} {
 		fwd(topic)
 	}
