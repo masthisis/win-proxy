@@ -126,6 +126,10 @@ func cmpU64(a, b uint64) int {
 	return 0
 }
 
+// IsNewer reports whether candidate is strictly newer than current (shared
+// with the core updater).
+func IsNewer(current, candidate string) bool { return isNewer(current, candidate) }
+
 // isNewer reports whether candidate is strictly newer than current.
 func isNewer(current, candidate string) bool {
 	return compare(parseSemver(candidate), parseSemver(current)) > 0

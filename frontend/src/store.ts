@@ -714,6 +714,7 @@ function subscribeEvents(): void {
   Events.On(EV.traffic, onTraffic);
   Events.On(EV.connections, onConnections);
   Events.On(EV.coreLogs, onCoreLogs);
+  Events.On(EV.coreSafeMode, () => toast.error(t("dash.safeMode")));
 
   // Issue #76: on visible again, restart the traffic chart fresh instead of
   // drawing the flat stale window that accumulated (or partially skipped)
