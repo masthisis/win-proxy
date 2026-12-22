@@ -19,6 +19,8 @@ Unicode true
 ##   INFO_PRODUCTVERSION  x.y.z release version (also used for VIProductVersion)
 ##   NR_OUTPUT            output path of the setup exe
 ##   NR_MIHOMO_BINARY     mihomo.exe bundled as core\mihomo.exe (offline first run)
+##   NR_MIHOMO_COMPATIBLE_BINARY  mihomo-compatible.exe as core\mihomo-compatible.exe
+##                        (offline fallback for CPUs without AVX2, issue #191)
 ##   WAILS_SKIP_WEBVIEW2  set automatically when the bootstrapper is missing
 ####
 
@@ -133,6 +135,18 @@ Section
             File /oname=core\mihomo.exe "${NR_MIHOMO_BINARY}"
         !else
             !error "NR_MIHOMO_BINARY is defined but '${NR_MIHOMO_BINARY}' does not exist"
+        !endif
+    !endif
+
+    # -compatible mihomo build for CPUs without AVX2 (issue #191): the
+    # engine falls back to core\mihomo-compatible.exe when the default core
+    # dies with an illegal instruction. Optional at compile time.
+    !ifdef NR_MIHOMO_COMPATIBLE_BINARY
+        !if /FileExists "${NR_MIHOMO_COMPATIBLE_BINARY}"
+            CreateDirectory "$INSTDIR\core"
+            File /oname=core\mihomo-compatible.exe "${NR_MIHOMO_COMPATIBLE_BINARY}"
+        !else
+            !error "NR_MIHOMO_COMPATIBLE_BINARY is defined but '${NR_MIHOMO_COMPATIBLE_BINARY}' does not exist"
         !endif
     !endif
 

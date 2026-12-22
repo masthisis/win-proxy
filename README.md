@@ -58,6 +58,7 @@ release ships:
   `data\` folder next to the exe instead of `%APPDATA%` (#18). Migrate an
   existing install via **Settings → Portable mode → Import existing data**.
 - `checksums-all-platforms.txt` — SHA256 sums to verify the downloads
+  (older builds look for `checksums-windows-x64.txt`, also published)
 
 Build it yourself instead? See [docs/BUILDING.md](docs/BUILDING.md).
 
