@@ -31,6 +31,7 @@ import (
 	"github.com/neurorift/neurorift/internal/profile"
 	"github.com/neurorift/neurorift/internal/proxyguard"
 	"github.com/neurorift/neurorift/internal/reporting"
+	"github.com/neurorift/neurorift/internal/schedule"
 	"github.com/neurorift/neurorift/internal/selfupdate"
 	"github.com/neurorift/neurorift/internal/settings"
 )
@@ -300,6 +301,28 @@ func (c *Container) StartBackground(parent context.Context) context.CancelFunc {
 
 	sched := profile.NewScheduler(c.Profiles)
 	go sched.Run(ctx)
+	// Time-window routing actions (#119): the client owns time — mihomo
+	// has no time-shaped rule. Profile switches go through the same path
+	// as the UI; mode changes mirror ProxyService.SetMode (API + persist).
+	go schedule.NewRunner(c.Settings,
+		func(ctx context.Context, id string) error { return c.Profiles.SetActive(ctx, id) },
+		func(ctx context.Context, mode string) error {
+			api := c.Engine.API()
+			if api == nil {
+				return fmt.Errorf("engine down")
+			}
+			if err := api.SetMode(ctx, mode); err != nil {
+				return err
+			}
+			cur := c.Settings.Get()
+			if cur.Mode != mode {
+				cur.Mode = mode
+				_, _ = c.Settings.Replace(cur)
+			}
+			return nil
+		},
+		c.Log,
+	).Run(ctx)
 	go c.Watchdog.Run(ctx)
 	go c.Engine.AutoUpdateLoop(ctx)
 	go c.Updates.Run(ctx)

@@ -291,6 +291,39 @@ func (m *Manager) SetUserAgent(id, ua string) error {
 	return os.ErrNotExist
 }
 
+// SetEnhance sets the per-profile YAML merge document (#114). The doc is
+// validated HERE (must parse to a mapping, 64 KiB cap) so a broken document
+// can never be stored — generation additionally fails closed on malformed
+// input; both together keep a bad merge doc away from the core.
+func (m *Manager) SetEnhance(id, doc string) error {
+	doc = strings.TrimSpace(doc)
+	if doc != "" {
+		if len(doc) > 64*1024 {
+			return fmt.Errorf("merge document too large (%d bytes, max 64 KiB)", len(doc))
+		}
+		var probe map[string]any
+		if err := yaml.Unmarshal([]byte(doc), &probe); err != nil {
+			return fmt.Errorf("merge document is not valid YAML: %w", err)
+		}
+		if probe == nil {
+			doc = "" // a document that is only comments/null = no enhancement
+		}
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for i := range m.reg.Profiles {
+		if m.reg.Profiles[i].ID == id {
+			m.reg.Profiles[i].Enhance = doc
+			if err := m.store.Save(m.reg); err != nil {
+				return err
+			}
+			m.emitList()
+			return nil
+		}
+	}
+	return os.ErrNotExist
+}
+
 // SetHeaders changes the extra fetch request headers of a subscription
 // (nil/empty clears them; custom-header half of #75). Keys and values are
 // trimmed; empty keys or values are dropped; the map is capped at 16 entries

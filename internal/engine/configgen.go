@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -216,6 +217,7 @@ func (g *ConfigGen) generateNodes(s settings.Settings, active profile.Summary, h
 	} else {
 		root.Set("bind-address", "127.0.0.1")
 	}
+	applyLAN(root, s)
 	root.Set("ipv6", true)
 	root.Set("log-level", s.Log.CoreLevel)
 	root.Set("external-controller", fmt.Sprintf("127.0.0.1:%d", s.Ports.Controller))
@@ -251,6 +253,11 @@ func (g *ConfigGen) generateNodes(s settings.Settings, active profile.Summary, h
 	providers := g.appProviders(s, id)
 	if providers.Len() > 0 {
 		root.Set("proxy-providers", providers)
+	}
+	// Rule-providers (#115): curated rule-sets mihomo fetches and
+	// hot-updates itself, routed via generated RULE-SET rules.
+	if provs := ruleProvidersOMap(s); provs != nil {
+		root.Set("rule-providers", provs)
 	}
 
 	// Proxy chains (#107): materialize the user's two-hop chains as static
@@ -300,6 +307,7 @@ func (g *ConfigGen) generateNodes(s settings.Settings, active profile.Summary, h
 			Set("interval", 300).
 			Set("tolerance", 50).
 			Set("lazy", true)
+		applyAutoFilters(auto, s)
 		if len(chainEntries) > 0 {
 			auto.Set("proxies", chainEntriesAsAny(chainEntries))
 		}
@@ -326,10 +334,18 @@ func (g *ConfigGen) generateNodes(s settings.Settings, active profile.Summary, h
 	// the catch-all — user rules always win over the blanket bypass.
 	rules := lanRules()
 	rules = append(rules, g.overrideRuleNodes(s, g.providerTargets())...)
+	rules = append(rules, ruleProviderRules(s, g.providerTargets())...)
 	rules = append(rules, scriptRuleNodes(s, g.providerTargets())...)
 	rules = append(rules, bypassRules(s)...)
 	rules = append(rules, "MATCH,"+nr.GroupNodeSelect)
 	root.Set("rules", rules)
+
+	// Per-profile enhancement chain (#114): the merge document is applied
+	// LAST — it shapes the final config (prepend/append lists, top-level
+	// overrides) exactly like Clash Verge Rev's merge chain.
+	if err := applyEnhanceNodes(root, active.Enhance); err != nil {
+		return "", fmt.Errorf("enhancement merge: %w", err)
+	}
 
 	return marshalRoot(root)
 }
@@ -374,6 +390,7 @@ func (g *ConfigGen) generateClash(s settings.Settings, active profile.Summary) (
 		bind = "*"
 	}
 	setStr("bind-address", bind)
+	applyLANClash(rootMap, s)
 	setMapKey(rootMap, "unified-delay", scalarBool(true))
 	setMapKey(rootMap, "tcp-concurrent", scalarBool(true))
 	// profile: store-selected
@@ -472,17 +489,177 @@ func (g *ConfigGen) generateClash(s settings.Settings, active profile.Summary) (
 	// the country bypass (#131) is spliced before the terminal MATCH.
 	g.spliceOverrideRules(s, rootMap)
 
+	// Rule-providers (#115): merge provider entries without touching user
+	// keys, then splice their RULE-SET rules before the terminal MATCH —
+	// user rules keep winning (same contract as the bypass block).
+	g.spliceRuleProviders(s, rootMap)
+
 	// Repair the shape mismatches real-world panels emit and mihomo
 	// FATALLY rejects (user report 2026-12-21, v3.0.0 crash-loop: a panel
 	// shipped http-opts.headers[User-Agent] as a plain string). Runs on
 	// every generation, so already-stored broken profiles heal in place.
 	normalizeProxiesNode(rootMap)
 
+	// Per-profile enhancement chain (#114): applied after every splice so
+	// the merge document always shapes the FINAL document.
+	if err := applyEnhanceClash(rootMap, active.Enhance); err != nil {
+		return "", fmt.Errorf("enhancement merge: %w", err)
+	}
+
 	out, err := yaml.Marshal(&doc)
 	if err != nil {
 		return "", err
 	}
 	return string(out), nil
+}
+
+// ---------------- enhancement chain (merge documents, #114) ----------------
+//
+// Clash Verge Rev's signature power-user surface, ported: every profile can
+// carry a YAML merge document applied on TOP of the generated/spliced
+// config at every generation. Semantics:
+//
+//	prepend-rules / append-rules               -> rules
+//	prepend-proxies / append-proxies           -> proxies
+//	prepend-proxy-groups / append-proxy-groups -> proxy-groups
+//	<any other key>                            -> top-level override (set)
+//
+// The document is data-only (no script execution): no interpreter, no
+// attack surface, deterministic output. Generation FAILS on a malformed
+// document — a half-applied config must never reach the core (v3.0.1
+// stability contract); the error is surfaced in the UI instead.
+
+// maxEnhanceBytes caps one merge document (64 KiB like the PAC script).
+const maxEnhanceBytes = 64 * 1024
+
+// enhanceListKeys maps merge-doc keys onto the config list key they touch.
+var enhanceListKeys = map[string]string{
+	"prepend-rules":        "rules",
+	"append-rules":         "rules",
+	"prepend-proxies":      "proxies",
+	"append-proxies":       "proxies",
+	"prepend-proxy-groups": "proxy-groups",
+	"append-proxy-groups":  "proxy-groups",
+}
+
+// parseEnhance parses + validates a merge document; nil = empty (no-op).
+func parseEnhance(doc string) (map[string]any, error) {
+	doc = strings.TrimSpace(doc)
+	if doc == "" {
+		return nil, nil
+	}
+	if len(doc) > maxEnhanceBytes {
+		return nil, fmt.Errorf("merge document too large (%d > %d bytes)", len(doc), maxEnhanceBytes)
+	}
+	var m map[string]any
+	if err := yaml.Unmarshal([]byte(doc), &m); err != nil {
+		return nil, fmt.Errorf("parse merge document: %w", err)
+	}
+	if m == nil {
+		return nil, nil
+	}
+	return m, nil
+}
+
+// applyEnhanceNodes applies a merge document to the generated OMap config.
+func applyEnhanceNodes(root *yamlx.OMap, doc string) error {
+	patch, err := parseEnhance(doc)
+	if err != nil || patch == nil {
+		return err
+	}
+	prepends := map[string][]any{}
+	appends := map[string][]any{}
+	// Deterministic output: sorted keys; list merges after overrides.
+	keys := make([]string, 0, len(patch))
+	for k := range patch {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	for _, k := range keys {
+		v := patch[k]
+		if base, ok := enhanceListKeys[k]; ok {
+			list := toAnyItems(v)
+			if strings.HasPrefix(k, "prepend-") {
+				prepends[base] = append(prepends[base], list...)
+			} else {
+				appends[base] = append(appends[base], list...)
+			}
+			continue
+		}
+		root.Set(k, v)
+	}
+	for _, base := range []string{"rules", "proxies", "proxy-groups"} {
+		pre, app := prepends[base], appends[base]
+		if len(pre) == 0 && len(app) == 0 {
+			continue
+		}
+		var existing []any
+		if cur, ok := root.Get(base); ok {
+			existing, _ = cur.([]any)
+		}
+		merged := make([]any, 0, len(pre)+len(existing)+len(app))
+		merged = append(merged, pre...)
+		merged = append(merged, existing...)
+		merged = append(merged, app...)
+		root.Set(base, merged)
+	}
+	return nil
+}
+
+// applyEnhanceClash applies a merge document to a spliced clash document.
+func applyEnhanceClash(rootMap *yaml.Node, doc string) error {
+	patch, err := parseEnhance(doc)
+	if err != nil || patch == nil {
+		return err
+	}
+	prepends := map[string][]any{}
+	appends := map[string][]any{}
+	keys := make([]string, 0, len(patch))
+	for k := range patch {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	for _, k := range keys {
+		v := patch[k]
+		if base, ok := enhanceListKeys[k]; ok {
+			list := toAnyItems(v)
+			if strings.HasPrefix(k, "prepend-") {
+				prepends[base] = append(prepends[base], list...)
+			} else {
+				appends[base] = append(appends[base], list...)
+			}
+			continue
+		}
+		setMapKey(rootMap, k, yamlNodeFrom(v))
+	}
+	for _, base := range []string{"rules", "proxies", "proxy-groups"} {
+		pre, app := prepends[base], appends[base]
+		if len(pre) == 0 && len(app) == 0 {
+			continue
+		}
+		existing := mapListValue(rootMap, base)
+		merged := make([]*yaml.Node, 0, len(pre)+len(existing)+len(app))
+		for _, item := range pre {
+			merged = append(merged, yamlNodeFrom(item))
+		}
+		merged = append(merged, existing...)
+		for _, item := range app {
+			merged = append(merged, yamlNodeFrom(item))
+		}
+		setMapKey(rootMap, base, &yaml.Node{Kind: yaml.SequenceNode, Tag: "!!seq", Content: merged})
+	}
+	return nil
+}
+
+// toAnyItems normalizes a merge-doc list value into []any (nil = []).
+func toAnyItems(v any) []any {
+	if list, ok := v.([]any); ok {
+		return list
+	}
+	if v == nil {
+		return nil
+	}
+	return []any{v}
 }
 
 // ------------------------------------------------------------- chains ------
@@ -1006,20 +1183,35 @@ func isLanDirectRule(v string) bool {
 // applyDNS emits the app-owned dns block for "nodes" configs. Mode/IPv6
 // honor the settings (issue #96): fake-ip|redir-host + AAAA toggle.
 func applyDNS(root *yamlx.OMap, s settings.Settings) {
+	root.Set("dns", dnsOMap(s))
+}
+
+// dnsOMap builds the app-owned dns block shared by BOTH generation paths.
+// The #152 surface: hosts mappings, per-domain nameserver-policy and user
+// fake-ip-filter entries appended to the built-in defaults.
+func dnsOMap(s settings.Settings) *yamlx.OMap {
+	filter := []string{
+		"*.lan", "*.local", "*.localdomain",
+		"time.*.com", "ntp.*.com", "+.market.xiaomi.com",
+	}
+	filter = append(filter, s.DNS.FakeIPFilterExtra...)
 	dns := newOMap().
 		Set("enable", true).
 		Set("listen", "127.0.0.1:1053").
 		Set("ipv6", s.DNS.IPv6).
 		Set("enhanced-mode", s.DNS.Mode).
 		Set("fake-ip-range", "198.18.0.1/16").
-		Set("fake-ip-filter", []string{
-			"*.lan", "*.local", "*.localdomain",
-			"time.*.com", "ntp.*.com", "+.market.xiaomi.com",
-		}).
+		Set("fake-ip-filter", filter).
 		Set("default-nameserver", defaultNameservers()).
 		Set("proxy-server-nameserver", proxyServerNameservers()).
 		Set("nameserver", dnsNameservers(s))
-	root.Set("dns", dns)
+	if len(s.DNS.Hosts) > 0 {
+		dns.Set("hosts", s.DNS.Hosts)
+	}
+	if len(s.DNS.NameserverPolicy) > 0 {
+		dns.Set("nameserver-policy", s.DNS.NameserverPolicy)
+	}
+	return dns
 }
 
 // defaultNameservers bootstraps the DoH hostnames inside the nameserver
@@ -1083,12 +1275,184 @@ func snifferNode(s settings.Settings) *yamlx.OMap {
 }
 
 func tunBlock(s settings.Settings) *yamlx.OMap {
-	return newOMap().
+	t := newOMap().
 		Set("enable", true).
 		Set("stack", s.Tun.Stack).
 		Set("auto-route", true).
 		Set("auto-redirect", true).
 		Set("dns-hijack", []string{"any:53"})
+	// Advanced TUN surface (#176): leak-proofing, MTU tuning, BBR,
+	// gaming/voip NAT and overlapping-subnet exclusion. Every knob is
+	// optional — the default output is byte-identical to pre-#176.
+	if s.Tun.MTU > 0 {
+		t.Set("mtu", s.Tun.MTU)
+	}
+	if s.Tun.StrictRoute {
+		t.Set("strict-route", true)
+	}
+	if s.Tun.EIN {
+		t.Set("endpoint-independent-nat", true)
+	}
+	if s.Tun.CongestionController != "" {
+		t.Set("congestion-controller", s.Tun.CongestionController)
+	}
+	if len(s.Tun.RouteExcludeAddress) > 0 {
+		t.Set("route-exclude-address", toAnySlice(s.Tun.RouteExcludeAddress))
+	}
+	return t
+}
+
+// toAnySlice widens []string to []any for the group/list builders.
+func toAnySlice(in []string) []any {
+	out := make([]any, len(in))
+	for i, v := range in {
+		out[i] = v
+	}
+	return out
+}
+
+// applyLAN emits the LAN hardening knobs (#155) on the generated config:
+// scoping which LAN hosts may relay and (optionally) requiring inbound
+// auth. Emitted only when allow-lan is on — with LAN sharing off these
+// keys are meaningless and would only bloat the config.
+func applyLAN(root *yamlx.OMap, s settings.Settings) {
+	if !s.AllowLan {
+		return
+	}
+	if len(s.LAN.AllowedIPs) > 0 {
+		root.Set("lan-allowed-ips", toAnySlice(s.LAN.AllowedIPs))
+	}
+	if len(s.LAN.DisallowedIPs) > 0 {
+		root.Set("lan-disallowed-ips", toAnySlice(s.LAN.DisallowedIPs))
+	}
+	if len(s.LAN.Authentication) > 0 {
+		root.Set("authentication", toAnySlice(s.LAN.Authentication))
+	}
+	if len(s.LAN.SkipAuthPrefixes) > 0 {
+		root.Set("skip-auth-prefixes", toAnySlice(s.LAN.SkipAuthPrefixes))
+	}
+}
+
+// applyLANClash is the yaml.Node variant for spliced clash documents.
+func applyLANClash(rootMap *yaml.Node, s settings.Settings) {
+	if !s.AllowLan {
+		return
+	}
+	for key, list := range map[string][]string{
+		"lan-allowed-ips":    s.LAN.AllowedIPs,
+		"lan-disallowed-ips": s.LAN.DisallowedIPs,
+		"authentication":     s.LAN.Authentication,
+		"skip-auth-prefixes": s.LAN.SkipAuthPrefixes,
+	} {
+		if len(list) > 0 {
+			setMapKey(rootMap, key, yamlNodeFrom(list))
+		}
+	}
+}
+
+// applyAutoFilters sets the user's regex include/exclude filters (#175) on
+// the generated Auto Select group. mihomo applies filter/exclude-filter
+// when materializing group members from providers.
+func applyAutoFilters(auto *yamlx.OMap, s settings.Settings) {
+	if s.Routing.AutoFilter != "" {
+		auto.Set("filter", s.Routing.AutoFilter)
+	}
+	if s.Routing.AutoExcludeFilter != "" {
+		auto.Set("exclude-filter", s.Routing.AutoExcludeFilter)
+	}
+}
+
+// ruleProvidersOMap renders the rule-providers block (#115); nil = none.
+func ruleProvidersOMap(s settings.Settings) *yamlx.OMap {
+	if len(s.RuleProviders) == 0 {
+		return nil
+	}
+	provs := newOMap()
+	for _, r := range s.RuleProviders {
+		entry := newOMap().
+			Set("type", "http").
+			Set("behavior", r.Behavior).
+			Set("format", r.Format).
+			Set("url", r.URL).
+			Set("path", "./rule-providers/"+r.Name+"."+r.Format).
+			Set("interval", r.IntervalH*3600)
+		if r.ViaProxy {
+			entry.Set("proxy", nr.GroupNodeSelect)
+		}
+		provs.Set(r.Name, entry)
+	}
+	return provs
+}
+
+// ruleProviderRules renders the RULE-SET lines whose target exists in the
+// current generation. Stale targets (deleted group/node) are skipped — a
+// dangling reference would make the core reject the WHOLE config, which
+// violates the v3.0.1 stability contract.
+func ruleProviderRules(s settings.Settings, valid map[string]bool) []any {
+	out := make([]any, 0, len(s.RuleProviders))
+	for _, r := range s.RuleProviders {
+		if valid[r.Target] {
+			out = append(out, "RULE-SET,"+r.Name+","+r.Target)
+		}
+	}
+	return out
+}
+
+// spliceRuleProviders merges the rule-providers block into a spliced clash
+// document (never overwriting user keys) and inserts their RULE-SET rules
+// before the terminal MATCH, targets validated against the document.
+func (g *ConfigGen) spliceRuleProviders(s settings.Settings, rootMap *yaml.Node) {
+	if len(s.RuleProviders) == 0 {
+		return
+	}
+	valid := g.clashDocTargets(rootMap)
+	lines := make([]string, 0, len(s.RuleProviders))
+	for _, r := range s.RuleProviders {
+		if valid[r.Target] {
+			lines = append(lines, "RULE-SET,"+r.Name+","+r.Target)
+		}
+	}
+	if provs := ruleProvidersOMap(s); provs != nil {
+		provsNode := mapMapValue(rootMap, "rule-providers")
+		if provsNode == nil {
+			provsNode = &yaml.Node{Kind: yaml.MappingNode, Tag: "!!map"}
+		}
+		for _, name := range provs.Keys() {
+			if mappingHasKey(provsNode, name) {
+				continue // never overwrite user provider keys
+			}
+			v, _ := provs.Get(name)
+			provsNode.Content = append(provsNode.Content, scalarNode(name), yamlNodeFrom(v))
+		}
+		setMapKey(rootMap, "rule-providers", provsNode)
+	}
+	if len(lines) > 0 {
+		spliceRulesBeforeMatch(rootMap, lines)
+	}
+}
+
+// spliceRulesBeforeMatch inserts rule lines immediately before the
+// document's terminal MATCH rule (or appends when no MATCH exists).
+func spliceRulesBeforeMatch(rootMap *yaml.Node, lines []string) {
+	rules := mapListValue(rootMap, "rules")
+	insert := len(rules)
+	for i, r := range rules {
+		if strings.HasPrefix(r.Value, "MATCH,") {
+			insert = i
+			break
+		}
+	}
+	merged := make([]*yaml.Node, 0, len(lines)+len(rules))
+	merged = append(merged, rules[:insert]...)
+	for _, l := range lines {
+		merged = append(merged, scalarNode(l))
+	}
+	merged = append(merged, rules[insert:]...)
+	setMapKey(rootMap, "rules", &yaml.Node{
+		Kind:    yaml.SequenceNode,
+		Tag:     "!!seq",
+		Content: merged,
+	})
 }
 
 // geoMirrors returns the geodata URLs for the configured mirror preset
@@ -1306,17 +1670,10 @@ func mappingHasKey(root *yaml.Node, key string) bool {
 	return false
 }
 
-// dnsNode builds the dns block as a yaml.Node for clash splicing.
+// dnsNode builds the dns block as a yaml.Node for clash splicing
+// (identical content to the nodes path — one builder, no drift).
 func dnsNode(s settings.Settings) *yaml.Node {
-	d := newOMap().
-		Set("enable", true).
-		Set("ipv6", s.DNS.IPv6).
-		Set("enhanced-mode", s.DNS.Mode).
-		Set("fake-ip-range", "198.18.0.1/16").
-		Set("default-nameserver", defaultNameservers()).
-		Set("proxy-server-nameserver", proxyServerNameservers()).
-		Set("nameserver", dnsNameservers(s))
-	return yamlNodeFrom(d)
+	return yamlNodeFrom(dnsOMap(s))
 }
 
 // tunNode builds the tun block as a yaml.Node for clash splicing.

@@ -81,9 +81,21 @@ type copyDataStruct struct {
 }
 
 // notifyPayload is the tiny JSON blob carried by WM_COPYDATA (kept for logs).
+// URL (issue #172) carries a scheme URL from a second instance
+// (neurorift://... / clash://...) for the running instance to import; ""
+// is the plain "show your window" wake.
 type notifyPayload struct {
-	PID int `json:"pid"`
+	PID int    `json:"pid"`
+	URL string `json:"url,omitempty"`
 }
+
+// forwardURL is the scheme URL argv[1] carried by the CURRENT (second)
+// instance, set before Acquire so the wake notification delivers it.
+var forwardURL string
+
+// SetForwardURL records the scheme URL this instance was launched with so
+// Acquire's notification forwards it to the running instance (#172).
+func SetForwardURL(url string) { forwardURL = url }
 
 // eventClassName / eventWindowName identify the TOP-LEVEL hidden window the
 // first instance listens on. Top-level (not message-only) so plain
@@ -211,7 +223,7 @@ func notifyRunningInstance(log *slog.Logger) bool {
 		return false
 	}
 
-	payload, _ := json.Marshal(notifyPayload{PID: os.Getpid()})
+	payload, _ := json.Marshal(notifyPayload{PID: os.Getpid(), URL: forwardURL})
 	u16, err := syscall.UTF16FromString(string(payload))
 	if err != nil {
 		return false
@@ -331,7 +343,7 @@ func killProcess(log *slog.Logger, pid int, why string) bool {
 // Call it from the Wails ServiceStartup hook (directly or via goroutine):
 // InvokeSync queues the creation until the pump runs, so this never blocks
 // service startup.
-func ListenOnMainThread(log *slog.Logger, onNotify func()) {
+func ListenOnMainThread(log *slog.Logger, onNotify func(url string)) {
 	if log == nil {
 		log = slog.Default()
 	}
@@ -340,10 +352,14 @@ func ListenOnMainThread(log *slog.Logger, onNotify func()) {
 	mu.Unlock()
 
 	go func() {
-		for range notifyCh {
-			log.Info("single-instance: second instance asked to show the window")
+		for p := range notifyCh {
+			if p.URL != "" {
+				log.Info("single-instance: second instance forwarded a scheme URL", "url", p.URL)
+			} else {
+				log.Info("single-instance: second instance asked to show the window")
+			}
 			if onNotify != nil {
-				onNotify()
+				onNotify(p.URL)
 			}
 		}
 	}()

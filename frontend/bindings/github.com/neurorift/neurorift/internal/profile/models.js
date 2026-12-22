@@ -203,6 +203,16 @@ export class Profile {
              */
             this["headers"] = undefined;
         }
+        if (/** @type {any} */(false)) {
+            /**
+             * Enhance is the per-profile YAML merge document (#114): prepend-/append-
+             * rules|proxies|proxy-groups plus top-level overrides, applied to the
+             * final generated config at every generation ("" = no enhancement).
+             * @member
+             * @type {string | undefined}
+             */
+            this["enhance"] = undefined;
+        }
 
         Object.assign(this, $$source);
     }

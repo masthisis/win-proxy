@@ -82,6 +82,9 @@ func (s *ProfileService) SetUserAgent(id, userAgent string) error {
 
 // SetHeaders changes a subscription's extra fetch request headers
 // (nil/empty clears them; custom-header half of issue #75).
+// SetEnhance sets the per-profile YAML merge document (#114); "" clears it.
+func (s *ProfileService) SetEnhance(id, doc string) error { return s.c.Profiles.SetEnhance(id, doc) }
+
 func (s *ProfileService) SetHeaders(id string, headers map[string]string) error {
 	return s.c.Profiles.SetHeaders(id, headers)
 }

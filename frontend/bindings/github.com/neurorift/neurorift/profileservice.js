@@ -153,6 +153,16 @@ export function SetActive(id) {
 /**
  * SetHeaders changes a subscription's extra fetch request headers
  * (nil/empty clears them; custom-header half of issue #75).
+ * SetEnhance sets the per-profile YAML merge document (#114); "" clears it.
+ * @param {string} id
+ * @param {string} doc
+ * @returns {$CancellablePromise<void>}
+ */
+export function SetEnhance(id, doc) {
+    return $Call.ByID(665071662, id, doc);
+}
+
+/**
  * @param {string} id
  * @param {{ [_ in string]?: string }} headers
  * @returns {$CancellablePromise<void>}
