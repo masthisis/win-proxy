@@ -10,6 +10,7 @@ package platform
 import (
 	"os"
 	"os/exec"
+	"strings"
 )
 
 // SysProxyState reports whether the OS-level HTTP proxy points at us.
@@ -41,6 +42,13 @@ func GetPACAutoconfig() (string, error) { return getPACAutoconfig() }
 // cores from a crashed session hold the ports and poison the next start.
 // Returns the number of processes killed. No-op off Windows.
 func KillStaleCores(roots ...string) int { return killStaleCores(roots...) }
+
+// isCoreExeName reports whether a Windows image name is one of our core
+// binaries: the plain build or the "-compatible" one, which is also the name
+// the bundled core is installed under.
+func isCoreExeName(name string) bool {
+	return strings.EqualFold(name, "mihomo.exe") || strings.EqualFold(name, "mihomo-compatible.exe")
+}
 
 // RecoverSystemProxy restores the user's original proxy settings when the
 // previous session died while OUR proxy was enabled (crash, force-kill):

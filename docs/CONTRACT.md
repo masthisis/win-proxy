@@ -25,7 +25,7 @@ a bound signature changes.
 | `Stop()` / `Restart()` | – | |
 | `RefreshGeoData()` | – | #106: deletes geodata files + restarts core (re-downloads from the configured mirror) |
 | `CheckUpdate()` | `CoreUpdateInfo` | {current, latest, hasUpdate, channel} |
-| `UpdateNow()` | – | stops core, installs, restarts |
+| `UpdateNow()` | – | downloads and probes the new core first, then swaps it in; a failed update keeps the old core. A stopped engine stays stopped (#184) |
 | `SetChannel(channel)` | `CoreUpdateInfo` | "stable" \| "alpha" |
 
 ### ProxyService (`proxyservice`)
@@ -258,6 +258,7 @@ gateway, network, saved, inUse, suggest}`. `verified` means a real request to
 | `groups:refresh` | `string` reason — config hot-reloaded; re-fetch groups + mode (#40) |
 | `app:update` | `selfupdate.Status` — see UpdateService; `notify=true` → toast once per version |
 | `core:crashloop` | `string` detail — crash-loop guard engaged (#36, also drives auto-reporting) |
+| `core:safemode` | `string` — the core's parse error; the active profile was rejected and the engine runs without it (#184) |
 | `reports:changed` | `null` — the pending report set changed; re-fetch `ReportService.Pending()` |
 | `proxyguard:event` | `proxyguard.Status` — guard acted: `reapplied` / `killswitch` / `applied-on-start` (#47) |
 | `discovery:changed` | `discovery.State` — LAN proxies found, lost or re-checked; scan started or ended (#181) |

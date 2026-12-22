@@ -1,4 +1,19 @@
 # Changelog
+## v3.1.1 — the engine stays up through updates and crashes
+
+### Fixed: the engine could stop, or claim to run when it didn't (#184)
+
+- **Core updates work on Windows again.** Every download failed to unpack.
+- **A failed core update no longer takes you offline.** The new core is
+  downloaded and tested before the old one is stopped, and the old one comes
+  back if the new one won't start.
+- An update check never offers an older core when GitHub is unreachable.
+- When the core keeps crashing, NeuroRift now gives up and says so. It used
+  to show "running" while the system proxy pointed at a dead port.
+- Stop works at once, even while the engine is still starting.
+- Safe mode keeps its traffic and connection data, and the dashboard tells
+  you that your profile was rejected.
+
 ## v3.1.0 — finds proxies on your network
 
 ### Added: LAN proxy discovery (#181)

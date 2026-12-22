@@ -18,6 +18,7 @@ import (
 	"github.com/neurorift/neurorift/internal/nrservice"
 	"github.com/neurorift/neurorift/internal/platform"
 	"github.com/neurorift/neurorift/internal/profile"
+	"github.com/neurorift/neurorift/internal/selfupdate"
 	"github.com/neurorift/neurorift/internal/settings"
 )
 
@@ -83,10 +84,21 @@ type Manager struct {
 	// engine start; see pickHost.
 	host coreHost
 	// API is rebuilt when the controller port/secret changes.
-	api     *API
+	api *API
+
+	// lifeMu serializes every lifecycle operation (start, stop, restart,
+	// config apply, core swap). Methods named *Locked require it. It guards
+	// streams. Never take it from a bus handler: events are delivered
+	// synchronously while it is held.
+	lifeMu  sync.Mutex
 	streams *Streams
 
-	mu        sync.Mutex
+	// mu guards the fields below plus host and api; hold it only briefly.
+	mu sync.Mutex
+	// starting is cancelled by Stop so a start in progress (download, health
+	// wait) ends at once instead of making Stop wait for it.
+	starting  context.Context
+	abort     context.CancelFunc
 	state     nr.CoreState
 	version   string
 	detail    string
@@ -97,15 +109,11 @@ type Manager struct {
 	// "core exited during startup" alone is not actionable).
 	coreTailMu sync.Mutex
 	coreTail   []string
-	// applyMu serializes config (re)applications.
-	applyMu sync.Mutex
 	// safeMode marks the engine running on the settings-only fallback config
 	// after the core deterministically rejected the normal one (owner order
-	// 2026-12-21). Cleared by Start() so the next explicit start retries the
-	// real config (which generation-time normalization may now repair).
+	// 2026-12-21). Cleared by every start so it retries the real config
+	// (which generation-time normalization may now repair).
 	safeMode bool
-	// onReady callbacks fire once the API answers (failover watchdog hook).
-	onReady []func(ctx context.Context)
 }
 
 // NewManager builds the engine manager.
@@ -132,7 +140,7 @@ func NewManager(s *settings.Manager, p *profile.Manager, b *bus.Bus, coreDir str
 	// Owner order 2026-12-21: a deterministic config parse error must never
 	// leave the user without a tunnel — fall back to the settings-only
 	// safe-mode config and come up running.
-	m.Runner.OnConfigFatal(m.enterSafeMode)
+	m.Runner.OnConfigFatal(m.recoverRejectedConfig)
 	m.host = m.Runner // local until Start() picks (service mode for TUN)
 	m.Gen = &ConfigGen{Settings: s, Profiles: p}
 	m.state = nr.CoreStopped
@@ -144,18 +152,51 @@ func NewManager(s *settings.Manager, p *profile.Manager, b *bus.Bus, coreDir str
 	// engine failed the moment the guard trips (local runner and service host
 	// both emit this event).
 	b.Subscribe(context.Background(), nr.EventCoreCrashLoop, func(_ string, payload any) {
-		if detail, ok := payload.(string); ok {
+		// A late report about a core that was replaced meanwhile is stale.
+		if detail, ok := payload.(string); ok && !m.currentHost().Running() {
 			m.setState(nr.CoreFailed, "core crash-loop: "+detail)
 		}
 	})
 	return m
 }
 
-// OnReady registers a callback fired after the core becomes healthy.
-func (m *Manager) OnReady(f func(ctx context.Context)) { m.onReady = append(m.onReady, f) }
-
 // API returns the current API client (nil when never started).
-func (m *Manager) API() *API { return m.api }
+func (m *Manager) API() *API {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.api
+}
+
+// currentHost returns where the core lives right now.
+func (m *Manager) currentHost() coreHost {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.host
+}
+
+// startContext derives a context that Stop cancels.
+func (m *Manager) startContext(parent context.Context) (context.Context, context.CancelFunc) {
+	m.mu.Lock()
+	if m.starting == nil {
+		m.starting, m.abort = context.WithCancel(context.Background())
+	}
+	starting := m.starting
+	m.mu.Unlock()
+	ctx, cancel := context.WithCancel(parent)
+	unlink := context.AfterFunc(starting, cancel)
+	return ctx, func() { unlink(); cancel() }
+}
+
+// abortStarts cancels every start in progress; later starts are unaffected.
+func (m *Manager) abortStarts() {
+	m.mu.Lock()
+	abort := m.abort
+	m.starting, m.abort = nil, nil
+	m.mu.Unlock()
+	if abort != nil {
+		abort()
+	}
+}
 
 // Status returns the current engine status.
 func (m *Manager) Status() Status {
@@ -259,13 +300,46 @@ func (m *Manager) setState(state nr.CoreState, detail string) {
 // core is re-downloaded once and the launch retried before the engine is
 // declared failed. Ordinary config errors (the core prints its FATAL reason
 // and dies) fail fast with that reason quoted.
+//
+// Stop cancels a start in progress; Start then returns the context error and
+// the engine is "stopped", not "failed".
 func (m *Manager) Start(ctx context.Context) error {
-	if m.host.Running() {
+	if m.currentHost().Running() {
 		return nil
 	}
-	// A fresh explicit start retries the real config: generation-time
-	// normalization (profile.NormalizeStrictSlices / NormalizeXHTTPSeq) may
-	// have repaired whatever the core rejected before.
+	ctx, done := m.startContext(ctx)
+	defer done()
+
+	// First run downloads the core. Do that before taking the lifecycle lock
+	// so settings and profile changes do not hang behind a slow download.
+	m.setState(nr.CoreStarting, "ensuring core binary")
+	if _, err := m.Core.EnsureInstalled(ctx, m.Settings.Get().Core.Channel); err != nil {
+		return m.startFailed(ctx, err)
+	}
+	m.lifeMu.Lock()
+	defer m.lifeMu.Unlock()
+	return m.startLocked(ctx)
+}
+
+// startFailed records why a start ended. A cancelled start is not a failure.
+func (m *Manager) startFailed(ctx context.Context, err error) error {
+	if ctx.Err() != nil {
+		m.setState(nr.CoreStopped, "")
+		return ctx.Err()
+	}
+	m.setState(nr.CoreFailed, err.Error())
+	return err
+}
+
+func (m *Manager) startLocked(ctx context.Context) error {
+	if m.currentHost().Running() {
+		return nil
+	}
+	if ctx.Err() != nil {
+		return m.startFailed(ctx, ctx.Err())
+	}
+	// Clear leftovers of a core that died: its pending relaunch and streams.
+	m.haltLocked()
 	m.mu.Lock()
 	m.safeMode = false
 	m.mu.Unlock()
@@ -273,38 +347,42 @@ func (m *Manager) Start(ctx context.Context) error {
 
 	binary, err := m.Core.EnsureInstalled(ctx, m.Settings.Get().Core.Channel)
 	if err != nil {
-		m.setState(nr.CoreFailed, err.Error())
-		return err
+		return m.startFailed(ctx, err)
 	}
 
-	if err := m.launch(ctx, binary); err != nil {
-		if ctx.Err() != nil || !m.healWorthTrying(err, binary) {
-			_ = m.Stop()
-			m.setState(nr.CoreFailed, err.Error())
-			return err
-		}
+	err = m.launch(ctx, binary, m.Gen.Generate)
+	if err != nil && ctx.Err() == nil && m.healWorthTrying(err, binary) {
 		m.Log.Warn("core did not come up; re-downloading the core and retrying once", "err", err)
-		fresh, rerr := m.Core.EnsureInstalled(context.WithoutCancel(ctx), m.Settings.Get().Core.Channel)
+		fresh, rerr := m.Core.EnsureInstalled(ctx, m.Settings.Get().Core.Channel)
 		if rerr != nil {
 			err = fmt.Errorf("%v — self-heal re-download failed: %v", err, rerr)
-		} else if err2 := m.launch(ctx, fresh); err2 != nil {
-			err = err2
 		} else {
-			m.afterHealthyStart(ctx)
-			return nil
+			binary = fresh
+			err = m.launch(ctx, binary, m.Gen.Generate)
 		}
-		_ = m.Stop()
-		m.setState(nr.CoreFailed, err.Error())
-		return err
 	}
-	m.afterHealthyStart(ctx)
+	if err != nil && ctx.Err() == nil && m.configRejected() {
+		return m.startSafeLocked(ctx, binary, m.coreTailText())
+	}
+	if err != nil {
+		m.haltLocked()
+		return m.startFailed(ctx, err)
+	}
+	m.goLiveLocked("")
 	return nil
 }
 
+// configRejected reports whether the core's last words were a parse error.
+func (m *Manager) configRejected() bool {
+	m.coreTailMu.Lock()
+	defer m.coreTailMu.Unlock()
+	return parseConfigFatal(m.coreTail)
+}
+
 // launch performs one supervised launch attempt: sweep orphans, heal foreign
-// port conflicts, write the config, pick the host, start the core and wait
+// port conflicts, write the generated config, pick the host, start the core and wait
 // for it to become healthy.
-func (m *Manager) launch(ctx context.Context, binary string) error {
+func (m *Manager) launch(ctx context.Context, binary string, generate func() (string, error)) error {
 	m.coreTailMu.Lock()
 	m.coreTail = nil
 	m.coreTailMu.Unlock()
@@ -325,49 +403,50 @@ func (m *Manager) launch(ctx context.Context, binary string) error {
 	// our ports) used to crash-loop the core on bind failure; heal instead.
 	s = m.healPorts(s)
 
-	if err := m.writeConfig(); err != nil {
+	cfgPath := configPathFor(m.Core.CoreDir)
+	text, err := generate()
+	if err != nil {
+		return err
+	}
+	if err := writeConfigFile(cfgPath, text); err != nil {
 		return err
 	}
 
-	cfgPath := configPathFor(m.Core.CoreDir)
 	// SAFE_PATHS whitelists our provider/clash directories which live
 	// outside the core home dir (mihomo otherwise rejects provider paths).
 	safePaths := "SAFE_PATHS=" + filepath.Dir(m.Core.CoreDir)
 	// Issue #14 stage 2: pick where the core runs (local child vs the
 	// NeuroRiftService). Safe swap point: nothing is running here.
 	host := m.pickHost(s)
+	api := NewAPI(s.Ports.Controller, s.ControllerSecret)
 	m.mu.Lock()
 	m.host = host
-	m.mu.Unlock()
-	if err := m.host.Start(binary, m.Core.CoreDir, cfgPath, safePaths); err != nil {
-		return err
-	}
-
-	m.mu.Lock()
-	m.api = NewAPI(s.Ports.Controller, s.ControllerSecret)
+	m.api = api
 	m.apiPort = s.Ports.Controller
 	m.mu.Unlock()
+	if err := host.Start(binary, m.Core.CoreDir, cfgPath, safePaths); err != nil {
+		return err
+	}
 
 	m.setState(nr.CoreStarting, "waiting for core")
 	if err := m.waitHealthy(ctx, s.Ports.Mixed); err != nil {
 		return err
 	}
-	ver, _ := m.api.Version(ctx)
+	ver, _ := api.Version(ctx)
 	m.mu.Lock()
 	m.version = ver
 	m.mu.Unlock()
 	return nil
 }
 
-// afterHealthyStart starts the stream consumers and flips to running.
-func (m *Manager) afterHealthyStart(ctx context.Context) {
-	m.streams = NewStreams(m, m.api, m.Bus)
-	m.streams.Start(ctx)
-	m.setState(nr.CoreRunning, "")
-	m.Log.Info("engine started", "core", m.version)
-	for _, f := range m.onReady {
-		go f(ctx)
-	}
+// goLiveLocked starts the stream consumers and flips to running. The streams
+// live until haltLocked: tying them to the caller's context would cut the
+// live data as soon as that request ended.
+func (m *Manager) goLiveLocked(detail string) {
+	m.streams = NewStreams(m, m.API(), m.Bus)
+	m.streams.Start(context.Background())
+	m.setState(nr.CoreRunning, detail)
+	m.Log.Info("engine started", "core", m.Status().CoreVersion)
 }
 
 // healWorthTrying reports whether a failed launch should trigger the
@@ -454,24 +533,42 @@ func freePort() int {
 	return ln.Addr().(*net.TCPAddr).Port
 }
 
-// Stop halts streams and the core process (wherever it runs).
+// Stop halts streams and the core process (wherever it runs). It cancels a
+// start in progress instead of waiting for it.
 func (m *Manager) Stop() error {
+	m.abortStarts()
+	m.lifeMu.Lock()
+	defer m.lifeMu.Unlock()
+	m.stopLocked()
+	return nil
+}
+
+func (m *Manager) stopLocked() {
+	m.haltLocked()
+	m.setState(nr.CoreStopped, "")
+}
+
+// haltLocked stops everything without announcing a state.
+func (m *Manager) haltLocked() {
 	if m.streams != nil {
 		m.streams.Stop()
 		m.streams = nil
 	}
-	m.mu.Lock()
-	host := m.host
-	m.mu.Unlock()
-	host.Stop()
-	m.setState(nr.CoreStopped, "")
-	return nil
+	m.currentHost().Stop()
 }
 
 // Restart = Stop + Start.
 func (m *Manager) Restart(ctx context.Context) error {
-	_ = m.Stop()
-	return m.Start(ctx)
+	ctx, done := m.startContext(ctx)
+	defer done()
+	m.lifeMu.Lock()
+	defer m.lifeMu.Unlock()
+	return m.restartLocked(ctx)
+}
+
+func (m *Manager) restartLocked(ctx context.Context) error {
+	m.stopLocked()
+	return m.startLocked(ctx)
 }
 
 // geoDataFiles are the geodata files mihomo stores in its config dir
@@ -488,11 +585,13 @@ var geoDataFiles = []string{
 // them at boot from the configured geox-url mirror. When the engine is not
 // running the files are just deleted; the next Start fetches them.
 func (m *Manager) RefreshGeoData(ctx context.Context) error {
-	wasRunning := m.host.Running()
+	ctx, done := m.startContext(ctx)
+	defer done()
+	m.lifeMu.Lock()
+	defer m.lifeMu.Unlock()
+	wasRunning := m.currentHost().Running()
 	if wasRunning {
-		if err := m.Stop(); err != nil {
-			return fmt.Errorf("stop core for geo refresh: %w", err)
-		}
+		m.stopLocked()
 	}
 	removed := 0
 	for _, name := range geoDataFiles {
@@ -508,7 +607,7 @@ func (m *Manager) RefreshGeoData(ctx context.Context) error {
 	if !wasRunning {
 		return nil
 	}
-	return m.Start(ctx)
+	return m.startLocked(ctx)
 }
 
 // waitHealthy polls GET /version until it responds, then confirms the mixed
@@ -522,14 +621,15 @@ func (m *Manager) RefreshGeoData(ctx context.Context) error {
 // that is neither running nor restarting (crash-loop guard engaged or
 // stopped) fails immediately.
 func (m *Manager) waitHealthy(ctx context.Context, mixedPort int) error {
+	host, api := m.currentHost(), m.API()
 	deadline := time.Now().Add(15 * time.Second)
 	restartWarned := false
 	for {
-		if _, err := m.api.Version(ctx); err == nil {
+		if _, err := api.Version(ctx); err == nil {
 			return m.waitMixedPort(ctx, mixedPort)
 		}
-		if !m.host.Running() {
-			if !m.host.Restarting() {
+		if !host.Running() {
+			if !host.Restarting() {
 				return errors.New(m.exitedDetail())
 			}
 			if !restartWarned {
@@ -555,6 +655,7 @@ func (m *Manager) waitMixedPort(ctx context.Context, mixedPort int) error {
 	if mixedPort <= 0 {
 		return nil
 	}
+	host := m.currentHost()
 	addr := fmt.Sprintf("127.0.0.1:%d", mixedPort)
 	deadline := time.Now().Add(5 * time.Second)
 	for {
@@ -563,7 +664,7 @@ func (m *Manager) waitMixedPort(ctx context.Context, mixedPort int) error {
 			_ = conn.Close()
 			return nil
 		}
-		if !m.host.Running() && !m.host.Restarting() {
+		if !host.Running() && !host.Restarting() {
 			return errors.New(m.exitedDetail())
 		}
 		if time.Now().After(deadline) {
@@ -588,32 +689,33 @@ func exeDir() string {
 
 // --- config application ----------------------------------------------------
 
-// writeConfig renders the runtime config to disk.
-func (m *Manager) writeConfig() error {
-	text, err := m.Gen.Generate()
-	if err != nil {
-		return err
-	}
-	return writeConfigFile(configPathFor(m.Core.CoreDir), text)
-}
-
 // ApplyFromProfiles is the hook invoked by the profile manager whenever the
 // active profile changes or a subscription updates.
 func (m *Manager) ApplyFromProfiles(ctx context.Context, reason string) error {
-	m.applyMu.Lock()
-	defer m.applyMu.Unlock()
+	ctx, done := m.startContext(ctx)
+	defer done()
+	m.lifeMu.Lock()
+	defer m.lifeMu.Unlock()
+	return m.applyLocked(ctx, reason)
+}
 
-	s := m.Settings.Get()
-	if !m.host.Running() {
+func (m *Manager) applyLocked(ctx context.Context, reason string) error {
+	host := m.currentHost()
+	if host.Restarting() {
+		// The core crashed and would come back with the old config.
+		return m.restartLocked(ctx)
+	}
+	if !host.Running() {
 		return nil // config regenerates on next Start
 	}
+	s := m.Settings.Get()
+	m.mu.Lock()
+	api, apiPort := m.api, m.apiPort
+	m.mu.Unlock()
 
 	// Controller endpoint changed -> only a full restart helps.
-	if m.apiPort != s.Ports.Controller {
-		if err := m.writeConfig(); err != nil {
-			return err
-		}
-		return m.Restart(ctx)
+	if apiPort != s.Ports.Controller {
+		return m.restartLocked(ctx)
 	}
 
 	// Generate once: persist for restarts + hot-reload through the API.
@@ -624,142 +726,219 @@ func (m *Manager) ApplyFromProfiles(ctx context.Context, reason string) error {
 	if err := writeConfigFile(configPathFor(m.Core.CoreDir), text); err != nil {
 		return err
 	}
-	if m.api != nil {
-		if err := m.api.ReloadConfigs(ctx, text); err != nil {
-			m.Log.Warn("hot reload failed, restarting core", "err", err)
-			return m.Restart(ctx)
+	if err := api.ReloadConfigs(ctx, text); err != nil {
+		if ctx.Err() != nil {
+			return ctx.Err()
 		}
+		m.Log.Warn("hot reload failed, restarting core", "err", err)
+		return m.restartLocked(ctx)
 	}
 	// Refresh file providers (instant node-list swap without a reload).
 	if active, ok := m.Profiles.Active(); ok && active.Kind == profile.KindNodes {
-		if m.api != nil {
-			if err := m.api.UpdateProvider(ctx, ProviderNameFor(active.ID)); err != nil {
-				m.Log.Debug("provider refresh skipped", "err", err)
-			}
+		if err := api.UpdateProvider(ctx, ProviderNameFor(active.ID)); err != nil {
+			m.Log.Debug("provider refresh skipped", "err", err)
 		}
 	}
 	m.Log.Info("config applied", "reason", reason)
+
+	// The core accepted the real config, so safe mode (if any) is over.
+	m.mu.Lock()
+	m.safeMode = false
+	state := m.state
+	m.mu.Unlock()
 
 	// Issue #40: a hot reload changes the group tree WITHOUT a lifecycle
 	// transition — the UI would keep rendering the previous profile's nodes
 	// until a manual restart. Announce the new config so views re-fetch
 	// groups + mode, and re-broadcast status (ActiveProfile may have changed).
 	m.Bus.Emit(nr.EventGroupsRefresh, reason)
-	m.setState(m.state, m.detail)
+	m.setState(state, "")
 	return nil
 }
 
-// enterSafeMode is the deterministic-failure escape hatch (owner order
-// 2026-12-21: "the engine must come up in any situation"). The runner fires
-// it when the core exits with a config PARSE error. First hit: write the
-// settings-only safe config and relaunch — the user keeps a working tunnel
-// plus a clear explanation instead of a crash-loop. If even the safe config
-// is rejected (regeneration bug — should be impossible), escalate to the
-// crash-loop pipeline instead of looping.
-func (m *Manager) enterSafeMode(lastOutput string) {
-	m.applyMu.Lock()
-	defer m.applyMu.Unlock()
+// recoverRejectedConfig is the runner's callback for a core that died on a
+// config parse error. A start in progress handles that case itself (see
+// startLocked); this covers a supervised relaunch of a running engine.
+func (m *Manager) recoverRejectedConfig(lastOutput string) {
+	ctx, done := m.startContext(context.Background())
+	defer done()
+	m.lifeMu.Lock()
+	defer m.lifeMu.Unlock()
 
 	m.mu.Lock()
-	already := m.safeMode
+	state, already := m.state, m.safeMode
+	m.mu.Unlock()
+	host := m.currentHost()
+	if ctx.Err() != nil || state != nr.CoreRunning || host.Running() || host.Restarting() {
+		return // stopped, replaced or already handled
+	}
+	if already {
+		m.haltLocked()
+		m.safeModeFailed(lastOutput)
+		return
+	}
+	binary, err := m.Core.EnsureInstalled(ctx, m.Settings.Get().Core.Channel)
+	if err != nil {
+		m.haltLocked()
+		_ = m.startFailed(ctx, fmt.Errorf("safe mode: core binary unavailable: %w", err))
+		return
+	}
+	_ = m.startSafeLocked(ctx, binary, lastOutput)
+}
+
+// startSafeLocked is the deterministic-failure escape hatch (owner order
+// 2026-12-21: "the engine must come up in any situation"): the core rejected
+// the real config, so launch the settings-only one. The user keeps a working
+// tunnel plus a clear explanation instead of a crash-loop. If even the safe
+// config is rejected (regeneration bug — should be impossible), escalate to
+// the crash-loop pipeline instead of looping.
+func (m *Manager) startSafeLocked(ctx context.Context, binary, lastOutput string) error {
+	m.Log.Warn("core rejected the config — entering safe mode", "output", lastOutput)
+	m.haltLocked()
+	m.mu.Lock()
 	m.safeMode = true
 	m.mu.Unlock()
-	if already {
-		detail := "safe-mode config was also rejected by the core — giving up. " +
-			"Use Settings → Full reset, then report this. Last core output: " + lastOutput
-		m.Log.Error("safe mode failed", "output", lastOutput)
-		m.setState(nr.CoreFailed, detail)
-		m.Bus.Emit(nr.EventCoreCrashLoop, detail)
-		return
-	}
-
-	m.Log.Warn("core rejected the config — entering safe mode", "output", lastOutput)
-	s := m.Settings.Get()
-	binary, err := m.Core.EnsureInstalled(context.Background(), s.Core.Channel)
-	if err != nil {
-		m.setState(nr.CoreFailed, "safe mode: core binary unavailable: "+err.Error())
-		return
-	}
-	text, err := m.Gen.GenerateSafe()
-	if err != nil {
-		m.setState(nr.CoreFailed, "safe mode: config generation failed: "+err.Error())
-		return
-	}
-	if err := writeConfigFile(configPathFor(m.Core.CoreDir), text); err != nil {
-		m.setState(nr.CoreFailed, "safe mode: config write failed: "+err.Error())
-		return
-	}
-	safePaths := "SAFE_PATHS=" + filepath.Dir(m.Core.CoreDir)
-	if err := m.host.Start(binary, m.Core.CoreDir, configPathFor(m.Core.CoreDir), safePaths); err != nil {
-		m.setState(nr.CoreFailed, "safe mode: core start failed: "+err.Error())
-		return
-	}
-	m.mu.Lock()
-	m.api = NewAPI(s.Ports.Controller, s.ControllerSecret)
-	m.apiPort = s.Ports.Controller
-	m.mu.Unlock()
-	m.Bus.Emit(nr.EventEngineSafeMode, lastOutput)
 	m.setState(nr.CoreStarting, "safe mode: starting with factory-default routing")
-	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
-	defer cancel()
-	if err := m.waitHealthy(ctx, s.Ports.Mixed); err != nil {
-		m.setState(nr.CoreFailed, "safe mode: core did not become healthy: "+err.Error())
-		return
+
+	if err := m.launch(ctx, binary, m.Gen.GenerateSafe); err != nil {
+		rejected := ctx.Err() == nil && m.configRejected()
+		m.haltLocked()
+		if rejected {
+			return m.safeModeFailed(m.coreTailText())
+		}
+		return m.startFailed(ctx, fmt.Errorf("safe mode: %w", err))
 	}
-	if ver, err := m.api.Version(ctx); err == nil {
-		m.mu.Lock()
-		m.version = ver
-		m.mu.Unlock()
-	}
-	detail := "SAFE MODE: the active profile was rejected by the core (parse error) — " +
-		"running with factory-default routing. Fix or remove the profile, then restart the engine. Core error: " + lastOutput
-	m.afterHealthyStart(ctx)
-	m.setState(nr.CoreRunning, detail)
+	m.goLiveLocked("SAFE MODE: the active profile was rejected by the core (parse error) — " +
+		"running with factory-default routing. Fix or remove the profile, then restart the engine. Core error: " + lastOutput)
+	m.Bus.Emit(nr.EventEngineSafeMode, lastOutput)
 	m.Log.Warn("engine running in safe mode", "output", lastOutput)
+	return nil
+}
+
+func (m *Manager) safeModeFailed(output string) error {
+	detail := "safe-mode config was also rejected by the core — giving up. " +
+		"Use Settings → Full reset, then report this. Last core output: " + output
+	m.Log.Error("safe mode failed", "output", output)
+	m.setState(nr.CoreFailed, detail)
+	m.Bus.Emit(nr.EventCoreCrashLoop, detail)
+	return errors.New(detail)
 }
 
 // ReapplyForSettings is called when settings changed.
 func (m *Manager) ReapplyForSettings(ctx context.Context, prev, next settings.Settings) {
-	if !m.host.Running() {
+	ctx, done := m.startContext(ctx)
+	defer done()
+	m.lifeMu.Lock()
+	defer m.lifeMu.Unlock()
+	if !m.currentHost().Running() {
 		return
 	}
-	if settings.NeedsCoreRestart(prev, next) {
-		_ = m.Restart(ctx)
-		return
+	var err error
+	switch {
+	case settings.NeedsCoreRestart(prev, next):
+		err = m.restartLocked(ctx)
+	case settings.NeedsConfigReload(prev, next):
+		err = m.applyLocked(ctx, "settings-changed")
+	case prev.Mode != next.Mode: // cheap live patch
+		err = m.API().SetMode(ctx, next.Mode)
 	}
-	if settings.NeedsConfigReload(prev, next) {
-		_ = m.ApplyFromProfiles(ctx, "settings-changed")
-		return
-	}
-	// Cheap live patches.
-	if prev.Mode != next.Mode {
-		_ = m.api.SetMode(ctx, next.Mode)
+	if err != nil {
+		m.Log.Warn("settings saved but not applied to the running core", "err", err)
 	}
 }
 
 // --- core updates ------------------------------------------------------------
 
 // CheckCoreUpdate returns the newest available release for the channel and
-// whether it differs from the installed one.
+// whether it is an update over the installed one. It fails when the release
+// cannot be looked up.
 func (m *Manager) CheckCoreUpdate(ctx context.Context) (*Release, bool, error) {
-	rel, err := m.Core.FetchRelease(ctx, m.Settings.Get().Core.Channel)
+	rel, err := m.Core.latestRelease(ctx, m.Settings.Get().Core.Channel)
 	if err != nil {
 		return nil, false, err
 	}
-	meta := m.Core.LoadMeta()
-	return rel, rel.Tag != meta.Version && meta.Version != "", nil
+	return rel, isCoreUpdate(m.Core.LoadMeta().Version, rel), nil
 }
 
-// UpdateCore installs the newest release for the channel and restarts.
+// isCoreUpdate compares versions; alpha tags are not versions, so any
+// different one counts.
+func isCoreUpdate(installed string, rel *Release) bool {
+	if installed == "" {
+		return false
+	}
+	if rel.Pre {
+		return rel.Tag != installed
+	}
+	return selfupdate.IsNewer(installed, rel.Tag)
+}
+
+// UpdateCore installs the newest release for the channel. The running core
+// keeps carrying traffic until the new one is downloaded and passed its
+// self-check. If the new core does not come up, the previous one is restored.
+// A stopped engine stays stopped.
 func (m *Manager) UpdateCore(ctx context.Context) error {
-	m.setState(nr.CoreUpdating, "downloading core update")
-	_ = m.Stop()
-	err := m.Core.Install(ctx, m.Settings.Get().Core.Channel, m.Core.LoadMeta().Compatible)
+	rel, err := m.Core.latestRelease(ctx, m.Settings.Get().Core.Channel)
 	if err != nil {
-		m.setState(nr.CoreFailed, err.Error())
+		return fmt.Errorf("look up core release: %w", err)
+	}
+	staged, err := m.Core.stage(ctx, rel, m.Core.LoadMeta().Compatible)
+	if err != nil {
 		return err
 	}
-	return m.Start(ctx)
+	return m.swapCore(ctx, staged)
+}
+
+// swapCore activates a staged core and rolls back unless it comes up with the
+// user's own config. Once the old core is down only Stop may interrupt the
+// swap, not the caller's context: giving up halfway would leave the user
+// offline.
+func (m *Manager) swapCore(ctx context.Context, staged *stagedCore) error {
+	ctx, done := m.startContext(context.WithoutCancel(ctx))
+	defer done()
+	m.lifeMu.Lock()
+	defer m.lifeMu.Unlock()
+
+	host := m.currentHost()
+	wasUp := host.Running() || host.Restarting()
+	wasSafe := m.inSafeMode()
+	if wasUp {
+		m.haltLocked()
+		m.setState(nr.CoreUpdating, "installing core update")
+	}
+	undo, err := m.Core.activate(staged)
+	if err != nil {
+		if wasUp {
+			err = errors.Join(err, m.startLocked(ctx))
+		}
+		return err
+	}
+	if !wasUp {
+		return nil
+	}
+	err = m.startLocked(ctx)
+	if err == nil && m.inSafeMode() && !wasSafe {
+		// It runs, but only without the profile the old core accepted.
+		err = errors.New("it rejects the active profile: " + m.Status().Detail)
+		m.haltLocked()
+	}
+	if err == nil {
+		return nil
+	}
+	if ctx.Err() != nil { // stopped before the new core proved itself
+		return errors.Join(err, undo())
+	}
+	m.Log.Error("new core did not start; restoring the previous one", "err", err)
+	err = fmt.Errorf("new core did not start: %w", err)
+	if uerr := undo(); uerr != nil {
+		return errors.Join(err, uerr)
+	}
+	return errors.Join(err, m.startLocked(ctx))
+}
+
+func (m *Manager) inSafeMode() bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.safeMode
 }
 
 // AutoUpdateLoop periodically checks for core updates (settings.Core).

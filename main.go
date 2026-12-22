@@ -317,6 +317,8 @@ func forwardEvents(c *Container, app *application.App) {
 		// self-update progress, crash-loop alerts and report state changes
 		// never reached the webview.
 		nr.EventAppUpdate, nr.EventCoreCrashLoop, nr.EventReportsChanged,
+		// Issue #184: tell the user the engine fell back to safe mode.
+		nr.EventEngineSafeMode,
 		// Issue #47: system-proxy guard actions (re-apply / kill-switch).
 		nr.EventProxyGuard,
 		// Issue #15: proxy mode switches keep tray + Settings in sync.

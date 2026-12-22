@@ -45,10 +45,10 @@ type serviceHost struct {
 	mu         sync.Mutex
 	session    *nrservice.Session
 	running    bool
-	stopping   bool
 	restarting bool // backoff window: died, supervised relaunch pending
-	starts     []time.Time
+	guard      crashGuard
 	pollCancel context.CancelFunc
+	pollDone   chan struct{} // closed when the current poller has ended
 	restart    struct {
 		binary, coreDir, configPath string
 		env                         []string
@@ -84,24 +84,50 @@ func (h *serviceHost) Restarting() bool {
 func (h *serviceHost) Start(binary, coreDir, configPath string, extraEnv ...string) error {
 	h.Stop()
 
-	if err := h.recordStart(); err != nil {
-		return err
-	}
-	sess, err := nrservice.StartCoreSession(binary, configPath, extraEnv)
-	if err != nil {
-		return fmt.Errorf("service start-core: %w", err)
-	}
-
+	// One context per Start..Stop span: Stop cancels it, which ends the
+	// poller and forbids any relaunch that is still in flight.
+	ctx, cancel := context.WithCancel(context.Background())
 	h.mu.Lock()
-	h.session = sess
-	h.running = true
-	h.stopping = false
+	h.pollCancel = cancel
 	h.restart.binary, h.restart.coreDir, h.restart.configPath = binary, coreDir, configPath
 	h.restart.env = extraEnv
 	h.mu.Unlock()
 
+	if err := h.spawn(ctx, binary, configPath, extraEnv); err != nil {
+		cancel()
+		return err
+	}
+	done := make(chan struct{})
+	h.mu.Lock()
+	h.pollDone = done
+	h.mu.Unlock()
+	go func() {
+		defer close(done)
+		h.poll(ctx)
+	}()
+	return nil
+}
+
+// spawn opens the owner session. Crash bookkeeping is untouched, so
+// supervised relaunches keep counting towards the guard.
+func (h *serviceHost) spawn(ctx context.Context, binary, configPath string, extraEnv []string) error {
+	sess, err := nrservice.StartCoreSession(binary, configPath, extraEnv)
+	if err != nil {
+		return fmt.Errorf("service start-core: %w", err)
+	}
+	h.mu.Lock()
+	if ctx.Err() != nil {
+		// Stopped while the service was starting the core.
+		h.mu.Unlock()
+		_ = nrservice.StopCore()
+		_ = sess.Close()
+		return errStopped
+	}
+	h.session = sess
+	h.running = true
+	h.restarting = false
+	h.mu.Unlock()
 	h.logLine("[neurorift] core started inside NeuroRiftService (TUN service mode, no UAC)")
-	h.startPoller()
 	return nil
 }
 
@@ -109,18 +135,26 @@ func (h *serviceHost) Start(binary, coreDir, configPath string, extraEnv ...stri
 // core. Idempotent.
 func (h *serviceHost) Stop() {
 	h.mu.Lock()
-	h.stopping = true
 	sess := h.session
 	h.session = nil
 	wasRunning := h.running
 	h.running = false
 	h.restarting = false
+	h.guard.reset()
 	cancel := h.pollCancel
 	h.pollCancel = nil
+	done := h.pollDone
+	h.pollDone = nil
 	h.mu.Unlock()
 
 	if cancel != nil {
 		cancel()
+	}
+	if done != nil {
+		// A relaunch in flight stops its own core once it sees the cancel, and
+		// that request is service-wide: it must land before anyone starts the
+		// next core. The pipe deadlines bound this wait.
+		<-done
 	}
 	if wasRunning {
 		// Best effort: the service also self-cleans via the session watchdog.
@@ -129,121 +163,78 @@ func (h *serviceHost) Stop() {
 		}
 	}
 	_ = sess.Close()
-	h.mu.Lock()
-	h.stopping = false
-	h.mu.Unlock()
 }
 
-// startPoller watches the service's view of the core once per second and
-// converts unexpected exits into the same restart/crash-loop discipline as
-// the local runner.
-func (h *serviceHost) startPoller() {
-	ctx, cancel := context.WithCancel(context.Background())
-	h.mu.Lock()
-	h.pollCancel = cancel
-	h.mu.Unlock()
-	done := make(chan struct{})
-	go func() {
-		defer close(done)
-		ticker := time.NewTicker(time.Second)
-		defer ticker.Stop()
-		for {
-			select {
-			case <-ctx.Done():
+// poll watches the service's view of the core once per second and converts
+// unexpected exits into the same restart/crash-loop discipline as the local
+// runner.
+func (h *serviceHost) poll(ctx context.Context) {
+	ticker := time.NewTicker(time.Second)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+			if !h.check(ctx) {
 				return
-			case <-ticker.C:
-				h.check()
 			}
 		}
-	}()
-	_ = done // poller dies with the context; no join needed (Stop cancels)
+	}
 }
 
-// check is one poller tick: read the service's core state and react.
-func (h *serviceHost) check() {
-	h.mu.Lock()
-	active := h.running && !h.stopping
-	h.mu.Unlock()
-	if !active {
-		return
-	}
-
+// check is one poller tick: read the service's core state and react. It
+// returns false when this poller must end. ctx is cancelled by Stop, so a
+// tick that is waiting out a backoff can never revive a stopped core.
+func (h *serviceHost) check(ctx context.Context) bool {
 	info, err := nrservice.CoreStatus()
-	if err != nil {
-		return // transient pipe hiccup; the next tick retries
-	}
-	if info.State == nrservice.CoreRun {
-		return
+	if err != nil || info.State == nrservice.CoreRun {
+		return true // healthy, or a transient pipe hiccup: next tick retries
 	}
 
 	h.mu.Lock()
-	if h.stopping || !h.running {
+	if ctx.Err() != nil {
 		h.mu.Unlock()
-		return
+		return false
 	}
 	h.running = false
+	sess := h.session
+	h.session = nil
 	args := h.restart
 	h.mu.Unlock()
+	_ = sess.Close()
 
-	detail := ""
-	if info.LastError != "" {
-		detail = "; " + info.LastError
+	cause := info.LastError
+	if cause == "" {
+		cause = "core exited"
 	}
-	backoff, giveUp := h.crashBackoff()
-	if giveUp {
-		msg := fmt.Sprintf("mihomo core crash-loop guard engaged (service mode)%s; manual restart required", detail)
-		h.logLine("[neurorift] " + msg)
-		if h.onCrashLoop != nil {
-			go h.onCrashLoop(msg)
+	for {
+		h.mu.Lock()
+		if ctx.Err() != nil {
+			h.mu.Unlock()
+			return false
 		}
-		return
-	}
-	h.logLine(fmt.Sprintf("[neurorift] service core exited unexpectedly%s; restarting in %s", detail, backoff))
-	h.mu.Lock()
-	h.restarting = true
-	h.mu.Unlock()
-	time.Sleep(backoff)
-	h.mu.Lock()
-	stopping := h.stopping
-	h.restarting = false
-	h.mu.Unlock()
-	if stopping {
-		return
-	}
-	if err := h.Start(args.binary, args.coreDir, args.configPath, args.env...); err != nil {
-		h.logLine("[neurorift] service restart failed: " + err.Error())
-	}
-}
-
-// recordStart enforces the crash-loop guard (max 5 starts / 2 minutes).
-func (h *serviceHost) recordStart() error {
-	h.mu.Lock()
-	defer h.mu.Unlock()
-	now := time.Now()
-	kept := h.starts[:0]
-	for _, t := range h.starts {
-		if now.Sub(t) < 2*time.Minute {
-			kept = append(kept, t)
+		backoff, _, giveUp := h.guard.record(time.Now())
+		h.restarting = !giveUp
+		h.mu.Unlock()
+		if giveUp {
+			msg := fmt.Sprintf("mihomo core crash-loop guard engaged (service mode); %s; manual restart required", cause)
+			h.logLine("[neurorift] " + msg)
+			if h.onCrashLoop != nil {
+				go h.onCrashLoop(msg)
+			}
+			return false
 		}
+		h.logLine(fmt.Sprintf("[neurorift] service core exited unexpectedly (%s); restarting in %s", cause, backoff))
+		select {
+		case <-ctx.Done():
+			return false
+		case <-time.After(backoff):
+		}
+		if err := h.spawn(ctx, args.binary, args.configPath, args.env); err != nil {
+			cause = err.Error()
+			continue
+		}
+		return true
 	}
-	kept = append(kept, now)
-	h.starts = kept
-	if len(kept) > 5 {
-		return fmt.Errorf("crash loop detected (%d starts within 2 minutes)", len(kept))
-	}
-	return nil
-}
-
-func (h *serviceHost) crashBackoff() (time.Duration, bool) {
-	h.mu.Lock()
-	defer h.mu.Unlock()
-	n := len(h.starts)
-	if n > 5 {
-		return 0, true
-	}
-	d := time.Second << uint(min(n, 5))
-	if d > 30*time.Second {
-		d = 30 * time.Second
-	}
-	return d, false
 }

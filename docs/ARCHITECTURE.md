@@ -167,7 +167,11 @@ defined **once** in `internal/nr/nr.go` and mirrored in
 
 - Every manager is a mutex-guarded facade; no shared mutable state leaks.
 - One process (mihomo) is supervised by `engine.Runner` (backoff restarts,
-  crash-loop guard after 5 restarts / 2 min).
+  gives up on the 6th crash within 2 min). In TUN service mode
+  `serviceHost` applies the same guard to the service's core.
+- `engine.Manager` runs start, stop, restart, update and apply one at a time
+  under a single lifecycle lock. Stop cancels a start in progress first, so
+  it never waits for a slow download or boot.
 - Background loops (subscription scheduler, failover watchdog, core
   auto-updater, stream consumers) share one app context cancelled at
   shutdown; all of them are nil-safe and idle-cheap.
