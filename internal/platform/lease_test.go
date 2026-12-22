@@ -1,12 +1,11 @@
 package platform
 
-// lease_nix_test.go — the unix-likes lease flow (issue #19, v2.0.0) proven
+// lease_test.go — the unix-likes lease flow (issue #19, v2.0.0) proven
 // with a fake backend: snapshot-once, restore-on-disable, crash recovery,
 // foreign-proxy respect. Runs on every platform (pure logic).
 
 import (
 	"errors"
-	"path/filepath"
 	"testing"
 )
 
@@ -99,22 +98,6 @@ func TestLease_SnapshotOnce(t *testing.T) {
 	}
 }
 
-// TestLease_DisableWithoutLease: no snapshot = plain disable (legacy path).
-func TestLease_DisableWithoutLease(t *testing.T) {
-	f := newLeaseTest(t)
-	f.state = SysProxyState{Enabled: true, Server: "127.0.0.1:7897"}
-
-	if err := leaseSetSystemProxy(f, false, "127.0.0.1:7897", ""); err != nil {
-		t.Fatal(err)
-	}
-	if f.cleared != 1 {
-		t.Fatalf("expected a plain clear, got %d", f.cleared)
-	}
-	if f.state.Enabled {
-		t.Fatalf("proxy must be off after the plain clear")
-	}
-}
-
 // TestLease_CrashRecovery: a lease that survived a crash is recovered at
 // the next boot — the user's pre-state is written back.
 func TestLease_CrashRecovery(t *testing.T) {
@@ -161,10 +144,9 @@ func TestLease_ForeignProxyRespected(t *testing.T) {
 // crashed session when there was no PAC before us.
 func TestLease_PACClearedAfterCrash(t *testing.T) {
 	f := newLeaseTest(t)
-	if err := leaseSetSystemProxy(f, true, "127.0.0.1:7897", ""); err != nil {
+	if err := leaseSetPAC(f, ourPAC); err != nil { // then we died
 		t.Fatal(err)
 	}
-	f.pac = "http://127.0.0.1:7899/proxy.pac" // we had set PAC, then died
 
 	if err := leaseRecover(f); err != nil {
 		t.Fatal(err)
@@ -193,18 +175,11 @@ func TestLease_ApplyFailure(t *testing.T) {
 	}
 }
 
-func TestLeasePathIsolation(t *testing.T) {
-	// SetSnapshotDir with "" disables the bookkeeping entirely.
+// Without a data dir the lease lives in memory for this process only.
+func TestLeaseWithoutDataDir(t *testing.T) {
 	SetSnapshotDir("")
-	defer SetSnapshotDir(filepath.Join(t.TempDir(), "x"))
-	f := &fakeBackend{state: SysProxyState{Enabled: true, Server: "10.0.0.1:3128"}}
-	if err := leaseSetSystemProxy(f, true, "127.0.0.1:7897", ""); err != nil {
-		t.Fatal(err)
-	}
-	if err := leaseSetSystemProxy(f, false, "127.0.0.1:7897", ""); err != nil {
-		t.Fatal(err)
-	}
-	if f.cleared != 1 {
-		t.Fatalf("without a lease dir the legacy plain disable must run, got %d clears", f.cleared)
-	}
+	f := &fakeBackend{state: SysProxyState{Enabled: true, Server: corp}}
+	must(t, leaseSetSystemProxy(f, true, ours, ""))
+	must(t, leaseSetSystemProxy(f, false, ours, ""))
+	f.want(t, true, corp, "")
 }

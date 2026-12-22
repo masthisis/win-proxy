@@ -20,8 +20,10 @@ type SysProxyState struct {
 	Bypass  string `json:"bypass"`
 }
 
-// SetSystemProxy enables/disables the OS HTTP proxy pointing at
-// server ("127.0.0.1:7897") with the given bypass list.
+// SetSystemProxy points the OS proxy at server ("127.0.0.1:7897") with the
+// given bypass list and switches any PAC URL off. enabled=false releases
+// whatever we hold, static proxy or PAC, and puts the user's own settings
+// back; settings that are not ours stay untouched (#189).
 func SetSystemProxy(enabled bool, server, bypass string) error {
 	return setSystemProxy(enabled, server, bypass)
 }
@@ -29,13 +31,10 @@ func SetSystemProxy(enabled bool, server, bypass string) error {
 // GetSystemProxy reads the current OS proxy settings.
 func GetSystemProxy() (SysProxyState, error) { return getSystemProxy() }
 
-// SetPACAutoconfig sets (url != "") or clears ("" ) the per-user WinINet
-// AutoConfigURL — the PAC counterpart of SetSystemProxy (issue #15).
-// Per-user registry, no elevation required.
+// SetPACAutoconfig points the OS at our PAC file and switches the static
+// proxy off — the PAC counterpart of SetSystemProxy (issue #15). Release it
+// with SetSystemProxy(false, …). Per-user, no elevation required.
 func SetPACAutoconfig(url string) error { return setPACAutoconfig(url) }
-
-// GetPACAutoconfig reads the current AutoConfigURL ("" when unset).
-func GetPACAutoconfig() (string, error) { return getPACAutoconfig() }
 
 // KillStaleCores terminates mihomo.exe processes launched from any of the
 // given directories (app data root, core dir, install dir) — orphaned

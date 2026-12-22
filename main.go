@@ -26,7 +26,6 @@ import (
 	"github.com/neurorift/neurorift/internal/engine"
 	"github.com/neurorift/neurorift/internal/nr"
 	"github.com/neurorift/neurorift/internal/nrservice"
-	"github.com/neurorift/neurorift/internal/platform"
 	"github.com/neurorift/neurorift/internal/reporting"
 	"github.com/neurorift/neurorift/internal/singleinstance"
 )
@@ -101,13 +100,7 @@ func (l *lifecycle) ServiceShutdown() error {
 	}
 	singleinstance.Release()
 	// Restore OS proxy so the machine stays usable after we exit.
-	if st, err := platform.GetSystemProxy(); err == nil && st.Enabled {
-		_ = platform.SetSystemProxy(false, "", "")
-	}
-	// A PAC AutoConfigURL must not outlive its listener (#15).
-	if url, err := platform.GetPACAutoconfig(); err == nil && url != "" {
-		_ = platform.SetPACAutoconfig("")
-	}
+	l.c.releaseProxy()
 	_ = l.c.Engine.Stop()
 	l.c.Close()
 	return nil

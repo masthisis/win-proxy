@@ -111,11 +111,12 @@ func (g *Guard) OnEngineState(state nr.CoreState) {
 // removeStaleProxy clears OUR system proxy entry (if it is still ours) and
 // resets the expectation so the guard stops fighting for it.
 func (g *Guard) removeStaleProxy(action string) {
+	server := g.server(g.settings.Get())
 	st, err := g.probe()
-	if err != nil || !st.Enabled || st.Server != g.server(g.settings.Get()) {
+	if err != nil || !st.Enabled || st.Server != server {
 		return
 	}
-	if err := g.apply(false, "", ""); err != nil {
+	if err := g.apply(false, server, ""); err != nil {
 		g.log.Warn("proxy guard: could not remove the stale system proxy", "err", err)
 		return
 	}

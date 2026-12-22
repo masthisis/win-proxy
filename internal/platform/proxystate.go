@@ -55,13 +55,17 @@ type ServiceSnapshot struct {
 	PAC     string `json:"pac"`
 }
 
-// snapshotPath is set by SetSnapshotDir; "" disables the lease bookkeeping
-// (callers that never configured a data dir keep the legacy behavior).
+// snapshotPath is set by SetSnapshotDir; "" keeps the lease in memory only.
 var snapshotPath string
+
+// lease is this process's copy. The file only exists for crash recovery, so
+// a full disk must not make us forget what to clean up.
+var lease *ProxySnapshot
 
 // SetSnapshotDir points the proxy lease at dir (the app data root). Call
 // once at boot, before any proxy operation.
 func SetSnapshotDir(dir string) {
+	lease = nil
 	if dir == "" {
 		snapshotPath = ""
 		return
@@ -69,9 +73,10 @@ func SetSnapshotDir(dir string) {
 	snapshotPath = filepath.Join(dir, "proxy-snapshot.json")
 }
 
-// saveSnapshot persists the lease. Best effort: a failure only loses crash
-// recovery, never correctness of the live proxy write.
+// saveSnapshot stores the lease. Writing the file is best effort: a failure
+// only loses crash recovery.
 func saveSnapshot(s ProxySnapshot) {
+	lease = &s
 	if snapshotPath == "" {
 		return
 	}
@@ -88,6 +93,9 @@ func saveSnapshot(s ProxySnapshot) {
 
 // loadSnapshot returns the pending lease, or nil when none exists.
 func loadSnapshot() *ProxySnapshot {
+	if lease != nil {
+		return lease
+	}
 	if snapshotPath == "" {
 		return nil
 	}
@@ -104,6 +112,7 @@ func loadSnapshot() *ProxySnapshot {
 
 // clearSnapshot removes the lease file (we restored, or it is obsolete).
 func clearSnapshot() {
+	lease = nil
 	if snapshotPath != "" {
 		_ = os.Remove(snapshotPath)
 	}

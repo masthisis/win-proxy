@@ -198,7 +198,7 @@ CONTRACT.md.
 > (gsettings — every glib desktop; KDE reported unsupported rather than
 > half-written) and macOS (networksetup per service), both under the full
 > #135 proxy-lease discipline (snapshot-once, restore-on-disable, crash
-> recovery, foreign-proxy respect — shared flow in lease_nix.go,
+> recovery, foreign-proxy respect — shared flow in lease.go,
 > fake-backend tested on every platform). PDEATHSIG child guarantee on
 > Linux (the job-object counterpart; the core dies with the GUI whatever
 > kills the GUI) + stale-core sweeps (/proc on Linux, pgrep on macOS).
