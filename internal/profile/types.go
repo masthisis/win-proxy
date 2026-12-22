@@ -81,6 +81,10 @@ type Profile struct {
 	// verbatim AFTER the defaults, so they can override User-Agent and
 	// Accept — panels that need an Authorization/Cookie token use this.
 	Headers map[string]string `json:"headers,omitempty"`
+	// Enhance is the per-profile YAML merge document (#114): prepend-/append-
+	// rules|proxies|proxy-groups plus top-level overrides, applied to the
+	// final generated config at every generation ("" = no enhancement).
+	Enhance string `json:"enhance,omitempty"`
 }
 
 // Summary is the API-facing projection of a Profile.

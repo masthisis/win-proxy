@@ -16,6 +16,7 @@ import (
 	"encoding/hex"
 	"fmt"
 	"net"
+	"regexp"
 	"strings"
 	"time"
 
@@ -108,6 +109,82 @@ type Routing struct {
 	// explicit user routing override always wins over the blanket
 	// bypass (least surprise).
 	Bypass []string `json:"bypass"`
+	// AutoFilter (#175): regex include-filter on the GENERATED Auto Select
+	// url-test group (mihomo proxy-group `filter`) — keep only matching
+	// node names. Empty = all nodes.
+	AutoFilter string `json:"autoFilter"`
+	// AutoExcludeFilter (#175): regex exclude-filter (mihomo
+	// `exclude-filter`) on the same group — prune junk prefixes/dead
+	// relays the subscription ships. Empty = nothing excluded.
+	AutoExcludeFilter string `json:"autoExcludeFilter"`
+}
+
+// RuleProvider is one mihomo rule-provider (#115) together with the
+// routing target its generated RULE-SET rule points at. Curated rule-sets
+// (blackmatrix7, meta-rules-dat) attach to routing without hand-editing
+// static rules; mihomo fetches and hot-updates them itself.
+type RuleProvider struct {
+	// Name is the provider key ([A-Za-z0-9_-]+, must be unique).
+	Name string `json:"name"`
+	// Behavior: domain | ipcidr | classical (mihomo required field).
+	Behavior string `json:"behavior"`
+	// Format: yaml | text | mrs.
+	Format string `json:"format"`
+	// URL of the rule-set (http/https; required).
+	URL string `json:"url"`
+	// IntervalH is the auto-update interval in hours (1..168; 0 = 24h).
+	IntervalH int `json:"intervalH"`
+	// Target is where matched traffic goes ("DIRECT", a group, a node).
+	Target string `json:"target"`
+	// ViaProxy fetches the rule-set through Node Select instead of DIRECT
+	// (mihomo provider `proxy` field) — for censored networks where raw
+	//.githubusercontent is unreachable.
+	ViaProxy bool `json:"viaProxy"`
+}
+
+// Hotkeys are global OS hotkeys (#153 — Windows RegisterHotKey; working
+// while ANY app has focus). An empty combo = key not registered.
+type Hotkeys struct {
+	// Enable gates ALL hotkey registration (off = nothing registered).
+	Enable bool `json:"enable"`
+	// Combos, format "mod+mod+key": ctrl|alt|shift|win + a single letter
+	// or digit. ToggleProxy toggles the OS proxy lease, ToggleTUN toggles
+	// TUN mode, ShowHide shows/hides the window, CycleMode rotates
+	// rule→global→direct.
+	ToggleProxy string `json:"toggleProxy"`
+	ToggleTun   string `json:"toggleTun"`
+	ShowHide    string `json:"showHide"`
+	CycleMode   string `json:"cycleMode"`
+}
+
+// ScheduleWindow is one active window of a schedule rule (#119). Days are
+// 0=Sunday..6=Saturday (mihomo has NO time-shaped rule — the client owns
+// time); From/To are local "HH:MM"; To < From wraps past midnight.
+type ScheduleWindow struct {
+	Days []int  `json:"days"`
+	From string `json:"from"`
+	To   string `json:"to"`
+}
+
+// ScheduleRule applies ONE action when the local clock ENTERS any of its
+// windows (edge-triggered once per window start — not continuously).
+type ScheduleRule struct {
+	ID      string           `json:"id"`
+	Name    string           `json:"name"`
+	Enabled bool             `json:"enabled"`
+	Windows []ScheduleWindow `json:"windows"`
+	// Action: "switch-profile" (uses ProfileID) | "set-mode" (uses Mode).
+	Action    string `json:"action"`
+	ProfileID string `json:"profileId"`
+	Mode      string `json:"mode"`
+}
+
+// URLScheme configures the one-click import handlers (#172).
+type URLScheme struct {
+	// ClashInstallOptIn registers the ecosystem-standard clash:// scheme
+	// too. Opt-in: another app may already own it (Clash Verge, FlClash),
+	// and silently stealing a shared scheme is hostile.
+	ClashInstallOptIn bool `json:"clashInstallOptIn"`
 }
 
 // ProxyChain is one user-defined two-hop chain (issue #107, v2rayN
@@ -174,6 +251,19 @@ type DNS struct {
 	// IPv6 toggles AAAA usage in the DNS layer (mihomo dns.ipv6). Off
 	// matches v2rayNG "UseIPv4"; on = dual-stack resolution.
 	IPv6 bool `json:"ipv6"`
+	// Hosts (#152): static domain→IP (or domain) mappings — mihomo
+	// dns.hosts. Bank/gov domains pinned off fake-ip, ad-blocking, LAN
+	// names.
+	Hosts map[string]string `json:"hosts"`
+	// NameserverPolicy (#152): per-domain resolvers — mihomo
+	// nameserver-policy ("domain": "https://…" or plain IP). Split DNS:
+	// node/subscription domains through another resolver than general
+	// traffic.
+	NameserverPolicy map[string]string `json:"nameserverPolicy"`
+	// FakeIPFilterExtra (#152): user fake-ip-filter entries APPENDED to
+	// the built-in defaults — domains that must always resolve real IPs
+	// (banking, government, STUN).
+	FakeIPFilterExtra []string `json:"fakeIpFilterExtra"`
 }
 
 // Nodes are global defaults forced onto EVERY node of app-managed providers
@@ -302,6 +392,39 @@ type Sniffer struct {
 type Tun struct {
 	Enable bool   `json:"enable"`
 	Stack  string `json:"stack"` // system | gvisor | mixed
+	// MTU overrides the TUN interface MTU (#176; 0 = core default 9000).
+	// Clamped 1280..65535 when non-zero.
+	MTU int `json:"mtu"`
+	// StrictRoute (#176) leak-proofing: mihomo tun.strict-route — keeps
+	// traffic inside the tunnel even when routes look conflicting.
+	StrictRoute bool `json:"strictRoute"`
+	// EIN (#176): endpoint-independent-nat — gaming/voip NAT behavior
+	// (meaningful on the gvisor stack).
+	EIN bool `json:"ein"`
+	// CongestionController (#176): "" (core default) | "bbr" | "cubic".
+	CongestionController string `json:"congestionController"`
+	// RouteExcludeAddress (#176): CIDRs kept OUT of the TUN routing table
+	// — corporate/VPN subnets that must never enter the tunnel.
+	RouteExcludeAddress []string `json:"routeExcludeAddress"`
+}
+
+// LAN hardens the LAN-sharing surface (#155). With allow-lan on, the mixed
+// port is an unauthenticated relay for the whole network unless scoped:
+// these four knobs map 1:1 onto mihomo's schema and all four are optional
+// (empty list = mihomo default for that knob).
+type LAN struct {
+	// AllowedIPs: mihomo lan-allowed-ips — CIDRs that may use the LAN
+	// listener. Empty = every address (mihomo default).
+	AllowedIPs []string `json:"allowedIps"`
+	// DisallowedIPs: mihomo lan-disallowed-ips — checked BEFORE the
+	// allowed list; handy for carving one device out.
+	DisallowedIPs []string `json:"disallowedIps"`
+	// Authentication: mihomo `authentication` entries "user:pass" —
+	// inbounds then require basic auth for non-exempt peers.
+	Authentication []string `json:"authentication"`
+	// SkipAuthPrefixes: CIDRs exempt from authentication — typically the
+	// user's own trusted subnet.
+	SkipAuthPrefixes []string `json:"skipAuthPrefixes"`
 }
 
 // Subscription holds defaults for subscription auto-updating.
@@ -417,6 +540,16 @@ type Settings struct {
 	ControllerSecret string `json:"controllerSecret"`
 	// BypassDomains are appended to the system-proxy bypass list.
 	BypassDomains []string `json:"bypassDomains"`
+	// LAN hardens allow-lan (#155): scoped CIDRs + inbound auth.
+	LAN LAN `json:"lan"`
+	// RuleProviders are mihomo rule-sets + their RULE-SET targets (#115).
+	RuleProviders []RuleProvider `json:"ruleProviders"`
+	// Hotkeys are global OS hotkeys (#153, Windows first).
+	Hotkeys Hotkeys `json:"hotkeys"`
+	// Schedule is the time-window action layer (#119).
+	Schedule []ScheduleRule `json:"schedule"`
+	// URLScheme configures one-click import handlers (#172).
+	URLScheme URLScheme `json:"urlScheme"`
 }
 
 // Default returns the factory settings.
@@ -491,6 +624,15 @@ func Default() Settings {
 		Updates:          Updates{AutoCheck: true, IncludePrerelease: false},
 		Reporting:        Reporting{Enable: true, GithubToken: ""},
 		ControllerSecret: "",
+		Hotkeys: Hotkeys{
+			Enable:      false,
+			ToggleProxy: "ctrl+alt+p",
+			ToggleTun:   "ctrl+alt+t",
+			ShowHide:    "ctrl+alt+n",
+			CycleMode:   "ctrl+alt+m",
+		},
+		Schedule:      []ScheduleRule{},
+		RuleProviders: []RuleProvider{},
 		BypassDomains: []string{
 			"localhost", "127.*", "10.*", "172.16.*", "172.17.*", "172.18.*",
 			"172.19.*", "172.2*.*", "172.30.*", "172.31.*", "192.168.*", "<local>",
@@ -540,6 +682,44 @@ func (s *Settings) validate() {
 	default:
 		s.Tun.Stack = d.Tun.Stack
 	}
+	if s.Tun.MTU != 0 {
+		s.Tun.MTU = clampInt(s.Tun.MTU, 1280, 65535, 0)
+	}
+	switch s.Tun.CongestionController {
+	case "", "bbr", "cubic":
+	default:
+		s.Tun.CongestionController = ""
+	}
+	s.Tun.RouteExcludeAddress = sanitizeStrings(s.Tun.RouteExcludeAddress, 64, 64)
+	// LAN hardening (#155): keep only well-formed entries.
+	s.LAN.AllowedIPs = sanitizeStrings(s.LAN.AllowedIPs, 64, 64)
+	s.LAN.DisallowedIPs = sanitizeStrings(s.LAN.DisallowedIPs, 64, 64)
+	s.LAN.SkipAuthPrefixes = sanitizeStrings(s.LAN.SkipAuthPrefixes, 64, 64)
+	auth := make([]string, 0, len(s.LAN.Authentication))
+	for _, a := range s.LAN.Authentication {
+		a = strings.TrimSpace(a)
+		u, p, ok := strings.Cut(a, ":")
+		if ok && u != "" && p != "" {
+			auth = append(auth, a)
+		}
+		if len(auth) >= 32 {
+			break
+		}
+	}
+	s.LAN.Authentication = auth
+	s.DNS.FakeIPFilterExtra = sanitizeStrings(s.DNS.FakeIPFilterExtra, 256, 128)
+	s.DNS.Hosts = sanitizeStringMap(s.DNS.Hosts, 256)
+	s.DNS.NameserverPolicy = sanitizeStringMap(s.DNS.NameserverPolicy, 256)
+	// #175: group filters are regexes — an invalid regex would make the
+	// core reject the whole group, so drop it here instead.
+	s.Routing.AutoFilter = sanitizeRegex(s.Routing.AutoFilter)
+	s.Routing.AutoExcludeFilter = sanitizeRegex(s.Routing.AutoExcludeFilter)
+	s.RuleProviders = sanitizeRuleProviders(s.RuleProviders)
+	s.Hotkeys.ToggleProxy = sanitizeCombo(s.Hotkeys.ToggleProxy)
+	s.Hotkeys.ToggleTun = sanitizeCombo(s.Hotkeys.ToggleTun)
+	s.Hotkeys.ShowHide = sanitizeCombo(s.Hotkeys.ShowHide)
+	s.Hotkeys.CycleMode = sanitizeCombo(s.Hotkeys.CycleMode)
+	s.Schedule = sanitizeSchedule(s.Schedule)
 	switch s.Mode {
 	case "rule", "global", "direct":
 	default:
@@ -819,7 +999,19 @@ func NeedsConfigReload(a, b Settings) bool {
 		!slicesEqual(a.DNS.Nameservers, b.DNS.Nameservers) ||
 		a.DNS.Mode != b.DNS.Mode ||
 		a.DNS.IPv6 != b.DNS.IPv6 ||
-		a.Tun != b.Tun ||
+		a.DNS.Override != b.DNS.Override ||
+		!stringMapEqual(a.DNS.Hosts, b.DNS.Hosts) ||
+		!stringMapEqual(a.DNS.NameserverPolicy, b.DNS.NameserverPolicy) ||
+		!slicesEqual(a.DNS.FakeIPFilterExtra, b.DNS.FakeIPFilterExtra) ||
+		a.Tun.Enable != b.Tun.Enable ||
+		a.Tun.Stack != b.Tun.Stack ||
+		a.Tun.MTU != b.Tun.MTU ||
+		a.Tun.StrictRoute != b.Tun.StrictRoute ||
+		a.Tun.EIN != b.Tun.EIN ||
+		a.Tun.CongestionController != b.Tun.CongestionController ||
+		!slicesEqual(a.Tun.RouteExcludeAddress, b.Tun.RouteExcludeAddress) ||
+		!lanEqual(a.LAN, b.LAN) ||
+		!ruleProvidersEqual(a.RuleProviders, b.RuleProviders) ||
 		a.Log.CoreLevel != b.Log.CoreLevel ||
 		a.Test.URL != b.Test.URL ||
 		a.Test.TimeoutMS != b.Test.TimeoutMS ||
@@ -882,6 +1074,269 @@ func ruleScriptsEqual(a, b []RuleScript) bool {
 
 // slicesEqual compares two string slices (order sensitive).
 func slicesEqual(a, b []string) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for i := range a {
+		if a[i] != b[i] {
+			return false
+		}
+	}
+	return true
+}
+
+// ---- sanitizers for the #115/#119/#152/#153/#155/#175/#176 surfaces ----
+
+// sanitizeStrings trims entries, drops empties, enforces per-entry and list
+// length caps. Order is preserved.
+func sanitizeStrings(in []string, maxEntries, maxLen int) []string {
+	out := make([]string, 0, len(in))
+	for _, v := range in {
+		v = strings.TrimSpace(v)
+		if v == "" || len(v) > maxLen {
+			continue
+		}
+		out = append(out, v)
+		if len(out) >= maxEntries {
+			break
+		}
+	}
+	return out
+}
+
+// sanitizeStringMap trims keys/values, drops empties, caps the size.
+func sanitizeStringMap(in map[string]string, maxEntries int) map[string]string {
+	if len(in) == 0 {
+		return nil
+	}
+	out := make(map[string]string, len(in))
+	for k, v := range in {
+		k = strings.TrimSpace(k)
+		v = strings.TrimSpace(v)
+		if k == "" || v == "" {
+			continue
+		}
+		out[k] = v
+		if len(out) >= maxEntries {
+			break
+		}
+	}
+	if len(out) == 0 {
+		return nil
+	}
+	return out
+}
+
+// sanitizeRegex keeps a syntactically valid regex, else drops it ("" =
+// feature off). An invalid regex would otherwise be rejected by the core
+// at config parse time — exactly the crash-loop class v3.0.1 eliminated.
+func sanitizeRegex(in string) string {
+	in = strings.TrimSpace(in)
+	if in == "" || len(in) > 256 {
+		return ""
+	}
+	if _, err := regexp.Compile(in); err != nil {
+		return ""
+	}
+	return in
+}
+
+// sanitizeRuleProviders validates every rule-provider row (#115): known
+// behavior/format, http(s) URL, safe name, sane interval. Malformed rows
+// are dropped, never fatal.
+func sanitizeRuleProviders(in []RuleProvider) []RuleProvider {
+	if len(in) == 0 {
+		return []RuleProvider{}
+	}
+	seen := map[string]bool{}
+	out := make([]RuleProvider, 0, len(in))
+	for _, r := range in {
+		r.Name = strings.TrimSpace(r.Name)
+		r.Target = strings.TrimSpace(r.Target)
+		r.URL = strings.TrimSpace(r.URL)
+		if !ruleProviderNameRe.MatchString(r.Name) || seen[r.Name] {
+			continue
+		}
+		switch r.Behavior {
+		case "domain", "ipcidr", "classical":
+		default:
+			continue
+		}
+		switch r.Format {
+		case "yaml", "text", "mrs":
+		default:
+			r.Format = "yaml"
+		}
+		if !strings.HasPrefix(r.URL, "http://") && !strings.HasPrefix(r.URL, "https://") {
+			continue
+		}
+		if r.Target == "" {
+			continue
+		}
+		if r.IntervalH <= 0 {
+			r.IntervalH = 24
+		}
+		r.IntervalH = clampInt(r.IntervalH, 1, 24*7, 24)
+		seen[r.Name] = true
+		out = append(out, r)
+		if len(out) >= 64 {
+			break
+		}
+	}
+	return out
+}
+
+// ruleProviderNameRe: mihomo provider keys must be YAML-safe identifiers.
+var ruleProviderNameRe = regexp.MustCompile(`^[A-Za-z0-9_-]{1,64}$`)
+
+// sanitizeCombo validates one hotkey combo ("ctrl+alt+p"): 1-3 known
+// modifiers + exactly one final letter/digit. Invalid combos become ""
+// (not registered) instead of breaking registration.
+func sanitizeCombo(in string) string {
+	in = strings.ToLower(strings.TrimSpace(in))
+	if in == "" {
+		return ""
+	}
+	parts := strings.Split(in, "+")
+	if len(parts) < 2 || len(parts) > 4 {
+		return ""
+	}
+	mods := map[string]bool{}
+	for _, m := range parts[:len(parts)-1] {
+		switch m {
+		case "ctrl", "alt", "shift", "win":
+			mods[m] = true
+		default:
+			return ""
+		}
+	}
+	if len(mods) == 0 {
+		return ""
+	}
+	key := parts[len(parts)-1]
+	if len(key) != 1 {
+		return ""
+	}
+	c := key[0]
+	if !(c >= 'a' && c <= 'z' || c >= '0' && c <= '9') {
+		return ""
+	}
+	return in
+}
+
+// sanitizeSchedule validates the schedule layer (#119): windows parse as
+// HH:MM, days are 0..6, actions reference known kinds. Rows without a
+// usable window or action are dropped.
+func sanitizeSchedule(in []ScheduleRule) []ScheduleRule {
+	if len(in) == 0 {
+		return []ScheduleRule{}
+	}
+	out := make([]ScheduleRule, 0, len(in))
+	seen := map[string]bool{}
+	for _, r := range in {
+		r.ID = strings.TrimSpace(r.ID)
+		r.Name = strings.TrimSpace(r.Name)
+		if r.ID == "" || seen[r.ID] || !r.Enabled {
+			continue
+		}
+		switch r.Action {
+		case "switch-profile":
+			if strings.TrimSpace(r.ProfileID) == "" {
+				continue
+			}
+			r.ProfileID = strings.TrimSpace(r.ProfileID)
+		case "set-mode":
+			switch r.Mode {
+			case "rule", "global", "direct":
+			default:
+				continue
+			}
+		default:
+			continue
+		}
+		wins := make([]ScheduleWindow, 0, len(r.Windows))
+		for _, w := range r.Windows {
+			if !validHHMM(w.From) || !validHHMM(w.To) {
+				continue
+			}
+			days := make([]int, 0, len(w.Days))
+			dd := map[int]bool{}
+			for _, d := range w.Days {
+				if d < 0 || d > 6 || dd[d] {
+					continue
+				}
+				dd[d] = true
+				days = append(days, d)
+			}
+			if len(days) == 0 {
+				continue
+			}
+			wins = append(wins, ScheduleWindow{Days: days, From: w.From, To: w.To})
+			if len(wins) >= 20 {
+				break
+			}
+		}
+		if len(wins) == 0 {
+			continue
+		}
+		r.Windows = wins
+		r.Name = strings.TrimSpace(r.Name)
+		if r.Name == "" {
+			r.Name = r.ID
+		}
+		seen[r.ID] = true
+		out = append(out, r)
+		if len(out) >= 50 {
+			break
+		}
+	}
+	return out
+}
+
+// validHHMM accepts "HH:MM" 00:00..23:59.
+func validHHMM(s string) bool {
+	if len(s) != 5 || s[2] != ':' {
+		return false
+	}
+	h, m := s[0:2], s[3:5]
+	if !isDigits(h) || !isDigits(m) {
+		return false
+	}
+	return h[0] <= '2' && (h[0] != '2' || h[1] <= '3')
+}
+
+func isDigits(s string) bool {
+	for i := 0; i < len(s); i++ {
+		if s[i] < '0' || s[i] > '9' {
+			return false
+		}
+	}
+	return len(s) > 0
+}
+
+// stringMapEqual compares two optional string maps.
+func stringMapEqual(a, b map[string]string) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for k, v := range a {
+		if b[k] != v {
+			return false
+		}
+	}
+	return true
+}
+
+// lanEqual compares LAN hardening documents (#155).
+func lanEqual(a, b LAN) bool {
+	return slicesEqual(a.AllowedIPs, b.AllowedIPs) &&
+		slicesEqual(a.DisallowedIPs, b.DisallowedIPs) &&
+		slicesEqual(a.Authentication, b.Authentication) &&
+		slicesEqual(a.SkipAuthPrefixes, b.SkipAuthPrefixes)
+}
+
+// ruleProvidersEqual compares rule-provider lists (#115), order sensitive.
+func ruleProvidersEqual(a, b []RuleProvider) bool {
 	if len(a) != len(b) {
 		return false
 	}

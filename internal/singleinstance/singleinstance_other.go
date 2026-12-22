@@ -12,7 +12,10 @@ import "log/slog"
 func Acquire() error { return nil }
 
 // ListenOnMainThread is a no-op outside Windows.
-func ListenOnMainThread(_ *slog.Logger, _ func()) {}
+func ListenOnMainThread(_ *slog.Logger, _ func(string)) {}
+
+// SetForwardURL is a no-op outside Windows.
+func SetForwardURL(url string) {}
 
 // Release is a no-op outside Windows.
 func Release() {}

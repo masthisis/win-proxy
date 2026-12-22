@@ -107,6 +107,37 @@ export class DNS {
              */
             this["ipv6"] = false;
         }
+        if (!("hosts" in $$source)) {
+            /**
+             * Hosts (#152): static domain→IP (or domain) mappings — mihomo
+             * dns.hosts. Bank/gov domains pinned off fake-ip, ad-blocking, LAN
+             * names.
+             * @member
+             * @type {{ [_ in string]?: string }}
+             */
+            this["hosts"] = {};
+        }
+        if (!("nameserverPolicy" in $$source)) {
+            /**
+             * NameserverPolicy (#152): per-domain resolvers — mihomo
+             * nameserver-policy ("domain": "https://…" or plain IP). Split DNS:
+             * node/subscription domains through another resolver than general
+             * traffic.
+             * @member
+             * @type {{ [_ in string]?: string }}
+             */
+            this["nameserverPolicy"] = {};
+        }
+        if (!("fakeIpFilterExtra" in $$source)) {
+            /**
+             * FakeIPFilterExtra (#152): user fake-ip-filter entries APPENDED to
+             * the built-in defaults — domains that must always resolve real IPs
+             * (banking, government, STUN).
+             * @member
+             * @type {string[]}
+             */
+            this["fakeIpFilterExtra"] = [];
+        }
 
         Object.assign(this, $$source);
     }
@@ -118,9 +149,21 @@ export class DNS {
      */
     static createFrom($$source = {}) {
         const $$createField1_0 = $$createType0;
+        const $$createField4_0 = $$createType1;
+        const $$createField5_0 = $$createType1;
+        const $$createField6_0 = $$createType0;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("nameservers" in $$parsedSource) {
             $$parsedSource["nameservers"] = $$createField1_0($$parsedSource["nameservers"]);
+        }
+        if ("hosts" in $$parsedSource) {
+            $$parsedSource["hosts"] = $$createField4_0($$parsedSource["hosts"]);
+        }
+        if ("nameserverPolicy" in $$parsedSource) {
+            $$parsedSource["nameserverPolicy"] = $$createField5_0($$parsedSource["nameserverPolicy"]);
+        }
+        if ("fakeIpFilterExtra" in $$parsedSource) {
+            $$parsedSource["fakeIpFilterExtra"] = $$createField6_0($$parsedSource["fakeIpFilterExtra"]);
         }
         return new DNS(/** @type {Partial<DNS>} */($$parsedSource));
     }
@@ -225,6 +268,71 @@ export class Geo {
 }
 
 /**
+ * Hotkeys are global OS hotkeys (#153 — Windows RegisterHotKey; working
+ * while ANY app has focus). An empty combo = key not registered.
+ */
+export class Hotkeys {
+    /**
+     * Creates a new Hotkeys instance.
+     * @param {Partial<Hotkeys>} [$$source = {}] - The source object to create the Hotkeys.
+     */
+    constructor($$source = {}) {
+        if (!("enable" in $$source)) {
+            /**
+             * Enable gates ALL hotkey registration (off = nothing registered).
+             * @member
+             * @type {boolean}
+             */
+            this["enable"] = false;
+        }
+        if (!("toggleProxy" in $$source)) {
+            /**
+             * Combos, format "mod+mod+key": ctrl|alt|shift|win + a single letter
+             * or digit. ToggleProxy toggles the OS proxy lease, ToggleTUN toggles
+             * TUN mode, ShowHide shows/hides the window, CycleMode rotates
+             * rule→global→direct.
+             * @member
+             * @type {string}
+             */
+            this["toggleProxy"] = "";
+        }
+        if (!("toggleTun" in $$source)) {
+            /**
+             * @member
+             * @type {string}
+             */
+            this["toggleTun"] = "";
+        }
+        if (!("showHide" in $$source)) {
+            /**
+             * @member
+             * @type {string}
+             */
+            this["showHide"] = "";
+        }
+        if (!("cycleMode" in $$source)) {
+            /**
+             * @member
+             * @type {string}
+             */
+            this["cycleMode"] = "";
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new Hotkeys instance from a string or object.
+     * @param {any} [$$source = {}]
+     * @returns {Hotkeys}
+     */
+    static createFrom($$source = {}) {
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        return new Hotkeys(/** @type {Partial<Hotkeys>} */($$parsedSource));
+    }
+}
+
+/**
  * KCP carries v2rayNG's mKCP defaults, applied to vmess nodes whose network
  * is kcp/mkcp (issue #96). mihomo models mKCP per node via mkcp-opts.
  */
@@ -309,6 +417,85 @@ export class KCP {
     static createFrom($$source = {}) {
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         return new KCP(/** @type {Partial<KCP>} */($$parsedSource));
+    }
+}
+
+/**
+ * LAN hardens the LAN-sharing surface (#155). With allow-lan on, the mixed
+ * port is an unauthenticated relay for the whole network unless scoped:
+ * these four knobs map 1:1 onto mihomo's schema and all four are optional
+ * (empty list = mihomo default for that knob).
+ */
+export class LAN {
+    /**
+     * Creates a new LAN instance.
+     * @param {Partial<LAN>} [$$source = {}] - The source object to create the LAN.
+     */
+    constructor($$source = {}) {
+        if (!("allowedIps" in $$source)) {
+            /**
+             * AllowedIPs: mihomo lan-allowed-ips — CIDRs that may use the LAN
+             * listener. Empty = every address (mihomo default).
+             * @member
+             * @type {string[]}
+             */
+            this["allowedIps"] = [];
+        }
+        if (!("disallowedIps" in $$source)) {
+            /**
+             * DisallowedIPs: mihomo lan-disallowed-ips — checked BEFORE the
+             * allowed list; handy for carving one device out.
+             * @member
+             * @type {string[]}
+             */
+            this["disallowedIps"] = [];
+        }
+        if (!("authentication" in $$source)) {
+            /**
+             * Authentication: mihomo `authentication` entries "user:pass" —
+             * inbounds then require basic auth for non-exempt peers.
+             * @member
+             * @type {string[]}
+             */
+            this["authentication"] = [];
+        }
+        if (!("skipAuthPrefixes" in $$source)) {
+            /**
+             * SkipAuthPrefixes: CIDRs exempt from authentication — typically the
+             * user's own trusted subnet.
+             * @member
+             * @type {string[]}
+             */
+            this["skipAuthPrefixes"] = [];
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new LAN instance from a string or object.
+     * @param {any} [$$source = {}]
+     * @returns {LAN}
+     */
+    static createFrom($$source = {}) {
+        const $$createField0_0 = $$createType0;
+        const $$createField1_0 = $$createType0;
+        const $$createField2_0 = $$createType0;
+        const $$createField3_0 = $$createType0;
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        if ("allowedIps" in $$parsedSource) {
+            $$parsedSource["allowedIps"] = $$createField0_0($$parsedSource["allowedIps"]);
+        }
+        if ("disallowedIps" in $$parsedSource) {
+            $$parsedSource["disallowedIps"] = $$createField1_0($$parsedSource["disallowedIps"]);
+        }
+        if ("authentication" in $$parsedSource) {
+            $$parsedSource["authentication"] = $$createField2_0($$parsedSource["authentication"]);
+        }
+        if ("skipAuthPrefixes" in $$parsedSource) {
+            $$parsedSource["skipAuthPrefixes"] = $$createField3_0($$parsedSource["skipAuthPrefixes"]);
+        }
+        return new LAN(/** @type {Partial<LAN>} */($$parsedSource));
     }
 }
 
@@ -714,6 +901,26 @@ export class Routing {
              */
             this["bypass"] = [];
         }
+        if (!("autoFilter" in $$source)) {
+            /**
+             * AutoFilter (#175): regex include-filter on the GENERATED Auto Select
+             * url-test group (mihomo proxy-group `filter`) — keep only matching
+             * node names. Empty = all nodes.
+             * @member
+             * @type {string}
+             */
+            this["autoFilter"] = "";
+        }
+        if (!("autoExcludeFilter" in $$source)) {
+            /**
+             * AutoExcludeFilter (#175): regex exclude-filter (mihomo
+             * `exclude-filter`) on the same group — prune junk prefixes/dead
+             * relays the subscription ships. Empty = nothing excluded.
+             * @member
+             * @type {string}
+             */
+            this["autoExcludeFilter"] = "";
+        }
 
         Object.assign(this, $$source);
     }
@@ -778,6 +985,91 @@ export class RoutingOverride {
     static createFrom($$source = {}) {
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         return new RoutingOverride(/** @type {Partial<RoutingOverride>} */($$parsedSource));
+    }
+}
+
+/**
+ * RuleProvider is one mihomo rule-provider (#115) together with the
+ * routing target its generated RULE-SET rule points at. Curated rule-sets
+ * (blackmatrix7, meta-rules-dat) attach to routing without hand-editing
+ * static rules; mihomo fetches and hot-updates them itself.
+ */
+export class RuleProvider {
+    /**
+     * Creates a new RuleProvider instance.
+     * @param {Partial<RuleProvider>} [$$source = {}] - The source object to create the RuleProvider.
+     */
+    constructor($$source = {}) {
+        if (!("name" in $$source)) {
+            /**
+             * Name is the provider key ([A-Za-z0-9_-]+, must be unique).
+             * @member
+             * @type {string}
+             */
+            this["name"] = "";
+        }
+        if (!("behavior" in $$source)) {
+            /**
+             * Behavior: domain | ipcidr | classical (mihomo required field).
+             * @member
+             * @type {string}
+             */
+            this["behavior"] = "";
+        }
+        if (!("format" in $$source)) {
+            /**
+             * Format: yaml | text | mrs.
+             * @member
+             * @type {string}
+             */
+            this["format"] = "";
+        }
+        if (!("url" in $$source)) {
+            /**
+             * URL of the rule-set (http/https; required).
+             * @member
+             * @type {string}
+             */
+            this["url"] = "";
+        }
+        if (!("intervalH" in $$source)) {
+            /**
+             * IntervalH is the auto-update interval in hours (1..168; 0 = 24h).
+             * @member
+             * @type {number}
+             */
+            this["intervalH"] = 0;
+        }
+        if (!("target" in $$source)) {
+            /**
+             * Target is where matched traffic goes ("DIRECT", a group, a node).
+             * @member
+             * @type {string}
+             */
+            this["target"] = "";
+        }
+        if (!("viaProxy" in $$source)) {
+            /**
+             * ViaProxy fetches the rule-set through Node Select instead of DIRECT
+             * (mihomo provider `proxy` field) — for censored networks where raw
+             * .githubusercontent is unreachable.
+             * @member
+             * @type {boolean}
+             */
+            this["viaProxy"] = false;
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new RuleProvider instance from a string or object.
+     * @param {any} [$$source = {}]
+     * @returns {RuleProvider}
+     */
+    static createFrom($$source = {}) {
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        return new RuleProvider(/** @type {Partial<RuleProvider>} */($$parsedSource));
     }
 }
 
@@ -854,6 +1146,136 @@ export class RuleScript {
             $$parsedSource["preview"] = $$createField4_0($$parsedSource["preview"]);
         }
         return new RuleScript(/** @type {Partial<RuleScript>} */($$parsedSource));
+    }
+}
+
+/**
+ * ScheduleRule applies ONE action when the local clock ENTERS any of its
+ * windows (edge-triggered once per window start — not continuously).
+ */
+export class ScheduleRule {
+    /**
+     * Creates a new ScheduleRule instance.
+     * @param {Partial<ScheduleRule>} [$$source = {}] - The source object to create the ScheduleRule.
+     */
+    constructor($$source = {}) {
+        if (!("id" in $$source)) {
+            /**
+             * @member
+             * @type {string}
+             */
+            this["id"] = "";
+        }
+        if (!("name" in $$source)) {
+            /**
+             * @member
+             * @type {string}
+             */
+            this["name"] = "";
+        }
+        if (!("enabled" in $$source)) {
+            /**
+             * @member
+             * @type {boolean}
+             */
+            this["enabled"] = false;
+        }
+        if (!("windows" in $$source)) {
+            /**
+             * @member
+             * @type {ScheduleWindow[]}
+             */
+            this["windows"] = [];
+        }
+        if (!("action" in $$source)) {
+            /**
+             * Action: "switch-profile" (uses ProfileID) | "set-mode" (uses Mode).
+             * @member
+             * @type {string}
+             */
+            this["action"] = "";
+        }
+        if (!("profileId" in $$source)) {
+            /**
+             * @member
+             * @type {string}
+             */
+            this["profileId"] = "";
+        }
+        if (!("mode" in $$source)) {
+            /**
+             * @member
+             * @type {string}
+             */
+            this["mode"] = "";
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new ScheduleRule instance from a string or object.
+     * @param {any} [$$source = {}]
+     * @returns {ScheduleRule}
+     */
+    static createFrom($$source = {}) {
+        const $$createField3_0 = $$createType3;
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        if ("windows" in $$parsedSource) {
+            $$parsedSource["windows"] = $$createField3_0($$parsedSource["windows"]);
+        }
+        return new ScheduleRule(/** @type {Partial<ScheduleRule>} */($$parsedSource));
+    }
+}
+
+/**
+ * ScheduleWindow is one active window of a schedule rule (#119). Days are
+ * 0=Sunday..6=Saturday (mihomo has NO time-shaped rule — the client owns
+ * time); From/To are local "HH:MM"; To < From wraps past midnight.
+ */
+export class ScheduleWindow {
+    /**
+     * Creates a new ScheduleWindow instance.
+     * @param {Partial<ScheduleWindow>} [$$source = {}] - The source object to create the ScheduleWindow.
+     */
+    constructor($$source = {}) {
+        if (!("days" in $$source)) {
+            /**
+             * @member
+             * @type {number[]}
+             */
+            this["days"] = [];
+        }
+        if (!("from" in $$source)) {
+            /**
+             * @member
+             * @type {string}
+             */
+            this["from"] = "";
+        }
+        if (!("to" in $$source)) {
+            /**
+             * @member
+             * @type {string}
+             */
+            this["to"] = "";
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new ScheduleWindow instance from a string or object.
+     * @param {any} [$$source = {}]
+     * @returns {ScheduleWindow}
+     */
+    static createFrom($$source = {}) {
+        const $$createField0_0 = $$createType4;
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        if ("days" in $$parsedSource) {
+            $$parsedSource["days"] = $$createField0_0($$parsedSource["days"]);
+        }
+        return new ScheduleWindow(/** @type {Partial<ScheduleWindow>} */($$parsedSource));
     }
 }
 
@@ -1123,6 +1545,46 @@ export class Settings {
              */
             this["bypassDomains"] = [];
         }
+        if (!("lan" in $$source)) {
+            /**
+             * LAN hardens allow-lan (#155): scoped CIDRs + inbound auth.
+             * @member
+             * @type {LAN}
+             */
+            this["lan"] = (new LAN());
+        }
+        if (!("ruleProviders" in $$source)) {
+            /**
+             * RuleProviders are mihomo rule-sets + their RULE-SET targets (#115).
+             * @member
+             * @type {RuleProvider[]}
+             */
+            this["ruleProviders"] = [];
+        }
+        if (!("hotkeys" in $$source)) {
+            /**
+             * Hotkeys are global OS hotkeys (#153, Windows first).
+             * @member
+             * @type {Hotkeys}
+             */
+            this["hotkeys"] = (new Hotkeys());
+        }
+        if (!("schedule" in $$source)) {
+            /**
+             * Schedule is the time-window action layer (#119).
+             * @member
+             * @type {ScheduleRule[]}
+             */
+            this["schedule"] = [];
+        }
+        if (!("urlScheme" in $$source)) {
+            /**
+             * URLScheme configures one-click import handlers (#172).
+             * @member
+             * @type {URLScheme}
+             */
+            this["urlScheme"] = (new URLScheme());
+        }
 
         Object.assign(this, $$source);
     }
@@ -1133,29 +1595,34 @@ export class Settings {
      * @returns {Settings}
      */
     static createFrom($$source = {}) {
-        const $$createField7_0 = $$createType1;
-        const $$createField8_0 = $$createType2;
-        const $$createField9_0 = $$createType3;
-        const $$createField10_0 = $$createType4;
-        const $$createField11_0 = $$createType5;
-        const $$createField12_0 = $$createType6;
-        const $$createField13_0 = $$createType7;
-        const $$createField14_0 = $$createType8;
-        const $$createField15_0 = $$createType9;
-        const $$createField16_0 = $$createType10;
-        const $$createField17_0 = $$createType11;
-        const $$createField18_0 = $$createType12;
-        const $$createField19_0 = $$createType14;
-        const $$createField20_0 = $$createType16;
-        const $$createField21_0 = $$createType18;
-        const $$createField22_0 = $$createType19;
-        const $$createField24_0 = $$createType20;
-        const $$createField25_0 = $$createType21;
-        const $$createField26_0 = $$createType22;
-        const $$createField27_0 = $$createType23;
-        const $$createField28_0 = $$createType24;
-        const $$createField29_0 = $$createType25;
+        const $$createField7_0 = $$createType5;
+        const $$createField8_0 = $$createType6;
+        const $$createField9_0 = $$createType7;
+        const $$createField10_0 = $$createType8;
+        const $$createField11_0 = $$createType9;
+        const $$createField12_0 = $$createType10;
+        const $$createField13_0 = $$createType11;
+        const $$createField14_0 = $$createType12;
+        const $$createField15_0 = $$createType13;
+        const $$createField16_0 = $$createType14;
+        const $$createField17_0 = $$createType15;
+        const $$createField18_0 = $$createType16;
+        const $$createField19_0 = $$createType18;
+        const $$createField20_0 = $$createType20;
+        const $$createField21_0 = $$createType22;
+        const $$createField22_0 = $$createType23;
+        const $$createField24_0 = $$createType24;
+        const $$createField25_0 = $$createType25;
+        const $$createField26_0 = $$createType26;
+        const $$createField27_0 = $$createType27;
+        const $$createField28_0 = $$createType28;
+        const $$createField29_0 = $$createType29;
         const $$createField31_0 = $$createType0;
+        const $$createField32_0 = $$createType30;
+        const $$createField33_0 = $$createType32;
+        const $$createField34_0 = $$createType33;
+        const $$createField35_0 = $$createType35;
+        const $$createField36_0 = $$createType36;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("ports" in $$parsedSource) {
             $$parsedSource["ports"] = $$createField7_0($$parsedSource["ports"]);
@@ -1225,6 +1692,21 @@ export class Settings {
         }
         if ("bypassDomains" in $$parsedSource) {
             $$parsedSource["bypassDomains"] = $$createField31_0($$parsedSource["bypassDomains"]);
+        }
+        if ("lan" in $$parsedSource) {
+            $$parsedSource["lan"] = $$createField32_0($$parsedSource["lan"]);
+        }
+        if ("ruleProviders" in $$parsedSource) {
+            $$parsedSource["ruleProviders"] = $$createField33_0($$parsedSource["ruleProviders"]);
+        }
+        if ("hotkeys" in $$parsedSource) {
+            $$parsedSource["hotkeys"] = $$createField34_0($$parsedSource["hotkeys"]);
+        }
+        if ("schedule" in $$parsedSource) {
+            $$parsedSource["schedule"] = $$createField35_0($$parsedSource["schedule"]);
+        }
+        if ("urlScheme" in $$parsedSource) {
+            $$parsedSource["urlScheme"] = $$createField36_0($$parsedSource["urlScheme"]);
         }
         return new Settings(/** @type {Partial<Settings>} */($$parsedSource));
     }
@@ -1449,6 +1931,50 @@ export class Tun {
              */
             this["stack"] = "";
         }
+        if (!("mtu" in $$source)) {
+            /**
+             * MTU overrides the TUN interface MTU (#176; 0 = core default 9000).
+             * Clamped 1280..65535 when non-zero.
+             * @member
+             * @type {number}
+             */
+            this["mtu"] = 0;
+        }
+        if (!("strictRoute" in $$source)) {
+            /**
+             * StrictRoute (#176) leak-proofing: mihomo tun.strict-route — keeps
+             * traffic inside the tunnel even when routes look conflicting.
+             * @member
+             * @type {boolean}
+             */
+            this["strictRoute"] = false;
+        }
+        if (!("ein" in $$source)) {
+            /**
+             * EIN (#176): endpoint-independent-nat — gaming/voip NAT behavior
+             * (meaningful on the gvisor stack).
+             * @member
+             * @type {boolean}
+             */
+            this["ein"] = false;
+        }
+        if (!("congestionController" in $$source)) {
+            /**
+             * CongestionController (#176): "" (core default) | "bbr" | "cubic".
+             * @member
+             * @type {string}
+             */
+            this["congestionController"] = "";
+        }
+        if (!("routeExcludeAddress" in $$source)) {
+            /**
+             * RouteExcludeAddress (#176): CIDRs kept OUT of the TUN routing table
+             * — corporate/VPN subnets that must never enter the tunnel.
+             * @member
+             * @type {string[]}
+             */
+            this["routeExcludeAddress"] = [];
+        }
 
         Object.assign(this, $$source);
     }
@@ -1459,7 +1985,11 @@ export class Tun {
      * @returns {Tun}
      */
     static createFrom($$source = {}) {
+        const $$createField6_0 = $$createType0;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        if ("routeExcludeAddress" in $$parsedSource) {
+            $$parsedSource["routeExcludeAddress"] = $$createField6_0($$parsedSource["routeExcludeAddress"]);
+        }
         return new Tun(/** @type {Partial<Tun>} */($$parsedSource));
     }
 }
@@ -1504,6 +2034,40 @@ export class UI {
     static createFrom($$source = {}) {
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         return new UI(/** @type {Partial<UI>} */($$parsedSource));
+    }
+}
+
+/**
+ * URLScheme configures the one-click import handlers (#172).
+ */
+export class URLScheme {
+    /**
+     * Creates a new URLScheme instance.
+     * @param {Partial<URLScheme>} [$$source = {}] - The source object to create the URLScheme.
+     */
+    constructor($$source = {}) {
+        if (!("clashInstallOptIn" in $$source)) {
+            /**
+             * ClashInstallOptIn registers the ecosystem-standard clash:// scheme
+             * too. Opt-in: another app may already own it (Clash Verge, FlClash),
+             * and silently stealing a shared scheme is hostile.
+             * @member
+             * @type {boolean}
+             */
+            this["clashInstallOptIn"] = false;
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new URLScheme instance from a string or object.
+     * @param {any} [$$source = {}]
+     * @returns {URLScheme}
+     */
+    static createFrom($$source = {}) {
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        return new URLScheme(/** @type {Partial<URLScheme>} */($$parsedSource));
     }
 }
 
@@ -1619,28 +2183,39 @@ export class WindowGeometry {
 
 // Private type creation functions
 const $$createType0 = $Create.Array($Create.Any);
-const $$createType1 = Ports.createFrom;
-const $$createType2 = Test.createFrom;
-const $$createType3 = Failover.createFrom;
-const $$createType4 = Core.createFrom;
-const $$createType5 = DNS.createFrom;
-const $$createType6 = Tun.createFrom;
-const $$createType7 = Subscription.createFrom;
-const $$createType8 = Log.createFrom;
-const $$createType9 = PAC.createFrom;
-const $$createType10 = Nodes.createFrom;
-const $$createType11 = KCP.createFrom;
-const $$createType12 = Sniffer.createFrom;
-const $$createType13 = RoutingOverride.createFrom;
-const $$createType14 = $Create.Array($$createType13);
-const $$createType15 = ProxyChain.createFrom;
-const $$createType16 = $Create.Array($$createType15);
-const $$createType17 = RuleScript.createFrom;
+const $$createType1 = $Create.Map($Create.Any, $Create.Any);
+const $$createType2 = ScheduleWindow.createFrom;
+const $$createType3 = $Create.Array($$createType2);
+const $$createType4 = $Create.Array($Create.Any);
+const $$createType5 = Ports.createFrom;
+const $$createType6 = Test.createFrom;
+const $$createType7 = Failover.createFrom;
+const $$createType8 = Core.createFrom;
+const $$createType9 = DNS.createFrom;
+const $$createType10 = Tun.createFrom;
+const $$createType11 = Subscription.createFrom;
+const $$createType12 = Log.createFrom;
+const $$createType13 = PAC.createFrom;
+const $$createType14 = Nodes.createFrom;
+const $$createType15 = KCP.createFrom;
+const $$createType16 = Sniffer.createFrom;
+const $$createType17 = RoutingOverride.createFrom;
 const $$createType18 = $Create.Array($$createType17);
-const $$createType19 = Routing.createFrom;
-const $$createType20 = Geo.createFrom;
-const $$createType21 = UI.createFrom;
-const $$createType22 = ProxyGuard.createFrom;
-const $$createType23 = Updates.createFrom;
-const $$createType24 = Reporting.createFrom;
-const $$createType25 = WindowGeometry.createFrom;
+const $$createType19 = ProxyChain.createFrom;
+const $$createType20 = $Create.Array($$createType19);
+const $$createType21 = RuleScript.createFrom;
+const $$createType22 = $Create.Array($$createType21);
+const $$createType23 = Routing.createFrom;
+const $$createType24 = Geo.createFrom;
+const $$createType25 = UI.createFrom;
+const $$createType26 = ProxyGuard.createFrom;
+const $$createType27 = Updates.createFrom;
+const $$createType28 = Reporting.createFrom;
+const $$createType29 = WindowGeometry.createFrom;
+const $$createType30 = LAN.createFrom;
+const $$createType31 = RuleProvider.createFrom;
+const $$createType32 = $Create.Array($$createType31);
+const $$createType33 = Hotkeys.createFrom;
+const $$createType34 = ScheduleRule.createFrom;
+const $$createType35 = $Create.Array($$createType34);
+const $$createType36 = URLScheme.createFrom;

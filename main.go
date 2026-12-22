@@ -16,9 +16,11 @@ import (
 	"embed"
 	"errors"
 	"fmt"
+	"net/url"
 	"os"
 	"runtime/debug"
 	"strings"
+	"time"
 
 	"github.com/wailsapp/wails/v3/pkg/application"
 	"github.com/wailsapp/wails/v3/pkg/events"
@@ -42,11 +44,15 @@ var trayIconOff []byte
 
 // lifecycle implements the Wails service hooks for the whole container.
 type lifecycle struct {
-	c          *Container
-	cl         *crashLog
-	stopBG     func()
-	app        *application.App
-	showWindow func()
+	c            *Container
+	cl           *crashLog
+	stopBG       func()
+	app          *application.App
+	showWindow   func()
+	toggleWindow func()
+	// schemeURL is a scheme URL this very process was launched with
+	// (argv[1], #172) — imported once services are up.
+	schemeURL string
 }
 
 // Compile-time proof that lifecycle implements the Wails service hooks.
@@ -83,7 +89,39 @@ func (l *lifecycle) ServiceStartup(ctx context.Context, options application.Serv
 	// application.InvokeSync, which blocks until the main loop pumps
 	// messages — and the main loop only starts AFTER this hook returns.
 	// Calling it inline would deadlock App.Run().
-	go singleinstance.ListenOnMainThread(l.c.Log, l.showWindow)
+	go singleinstance.ListenOnMainThread(l.c.Log, func(schemeURL string) {
+		if schemeURL != "" {
+			go importSchemeURL(l.c, schemeURL)
+		}
+		l.showWindow()
+	})
+
+	// One-click import handlers (#172): neurorift:// always; clash:// is
+	// OPT-IN (other apps may own it). Re-synced on every settings change.
+	_ = platform.RegisterURLScheme("neurorift")
+	if l.c.Settings.Get().URLScheme.ClashInstallOptIn {
+		_ = platform.RegisterURLScheme("clash")
+	} else {
+		_ = platform.UnregisterURLScheme("clash")
+	}
+	_ = l.c.Bus.Subscribe(ctx, nr.EventSettingsChanged, func(_ string, _ any) {
+		st := l.c.Settings.Get()
+		if st.URLScheme.ClashInstallOptIn {
+			_ = platform.RegisterURLScheme("clash")
+		} else {
+			_ = platform.UnregisterURLScheme("clash")
+		}
+		applyHotkeys(l)
+	})
+
+	// Global hotkeys (#153): registration on a dedicated pump thread.
+	platform.StartHotkeyPump(func(id platform.HotkeyID) { dispatchHotkey(l, id) }, l.c.Log)
+	applyHotkeys(l)
+
+	// A scheme URL this process itself was launched with (#172).
+	if l.schemeURL != "" {
+		go importSchemeURL(l.c, l.schemeURL)
+	}
 
 	// Boot telemetry (#27): the webview is alive and executing JS —
 	// this is the moment the app is "open". Record it once and emit
@@ -167,6 +205,14 @@ func main() {
 	// or cross-session instance), the user chooses — retry, continue
 	// without the lock, or abort — instead of a fatal dialog that leaves
 	// them with no app at all.
+	// One-click import (#172): the OS hands the scheme URL as argv[1].
+	// Either forward it to the running instance (its notification carries
+	// it) or import it once our own services are up.
+	schemeURL := extractSchemeURL(os.Args)
+	if schemeURL != "" {
+		singleinstance.SetForwardURL(schemeURL)
+	}
+
 	if err := singleinstance.Acquire(); err != nil {
 		if errors.Is(err, singleinstance.ErrAlreadyRunning) {
 			cl.Printf("NeuroRift is already running; asked it to show its window — exiting")
@@ -192,7 +238,7 @@ func main() {
 	}
 	boot.mark("container")
 
-	lc := &lifecycle{c: container, cl: cl}
+	lc := &lifecycle{c: container, cl: cl, schemeURL: schemeURL}
 	app := application.New(application.Options{
 		Name:        nr.AppName,
 		Description: "A fast, modern proxy cockpit powered by mihomo",
@@ -280,11 +326,106 @@ func main() {
 		window.Show()
 		window.Focus()
 	}
+	lc.toggleWindow = func() {
+		if window.IsVisible() {
+			window.Hide()
+		} else {
+			window.Show()
+			window.Focus()
+		}
+	}
 
 	buildTray(app, container, window)
 
 	if err := app.Run(); err != nil {
 		startupFatal(cl, container.Log, fmt.Errorf("app error: %w", err))
+	}
+}
+
+// extractSchemeURL returns argv[1] when it is a supported scheme URL (#172).
+func extractSchemeURL(args []string) string {
+	if len(args) < 2 {
+		return ""
+	}
+	a := strings.TrimSpace(args[1])
+	for _, p := range []string{"neurorift://", "clash://"} {
+		if strings.HasPrefix(strings.ToLower(a), p) {
+			return a
+		}
+	}
+	return ""
+}
+
+// importSchemeURL parses and imports a scheme URL subscription (#172):
+// neurorift://install-profile?url=<encoded> and, opt-in,
+// clash://install-config?url=<encoded>.
+func importSchemeURL(c *Container, raw string) {
+	u, err := url.Parse(raw)
+	if err != nil {
+		c.Log.Warn("scheme import: unparsable url", "err", err)
+		return
+	}
+	if u.Scheme == "clash" && !c.Settings.Get().URLScheme.ClashInstallOptIn {
+		c.Log.Info("scheme import: clash:// ignored (opt-in disabled)")
+		return
+	}
+	inner := u.Query().Get("url")
+	if inner == "" {
+		c.Log.Warn("scheme import: missing url parameter")
+		return
+	}
+	name := "Imported " + time.Now().Format("2006-01-02 15:04")
+	sum, err := (&ProfileService{c: c}).AddFromURL(inner, name, "", nil)
+	if err != nil {
+		c.Log.Warn("scheme import failed", "url", inner, "err", err)
+		return
+	}
+	c.Log.Info("scheme import ok", "profile", sum.ID)
+}
+
+// applyHotkeys re-registers the global hotkeys from settings (#153).
+func applyHotkeys(l *lifecycle) {
+	s := l.c.Settings.Get()
+	combos := map[platform.HotkeyID]string{
+		platform.HotkeyToggleProxy: s.Hotkeys.ToggleProxy,
+		platform.HotkeyToggleTUN:   s.Hotkeys.ToggleTun,
+		platform.HotkeyShowHide:    s.Hotkeys.ShowHide,
+		platform.HotkeyCycleMode:   s.Hotkeys.CycleMode,
+	}
+	_ = platform.ApplyHotkeys(s.Hotkeys.Enable, combos, func(id platform.HotkeyID) {
+		dispatchHotkey(l, id)
+	})
+}
+
+// dispatchHotkey runs one hotkey action. It fires on a goroutine off the
+// pump thread; a panic here must never take the process down.
+func dispatchHotkey(l *lifecycle, id platform.HotkeyID) {
+	defer func() {
+		if r := recover(); r != nil {
+			l.c.Log.Error("hotkey action panicked", "id", id, "panic", r)
+		}
+	}()
+	switch id {
+	case platform.HotkeyToggleProxy:
+		mode := l.c.Settings.Get().ProxyMode
+		next := "system"
+		if mode == "system" {
+			next = "off"
+		}
+		_ = (&SysService{c: l.c}).SetProxyMode(next)
+	case platform.HotkeyToggleTUN:
+		s := l.c.Settings.Get()
+		s.Tun.Enable = !s.Tun.Enable
+		_, _ = l.c.Settings.Replace(s)
+	case platform.HotkeyShowHide:
+		l.toggleWindow()
+	case platform.HotkeyCycleMode:
+		next := map[string]string{
+			"rule": "global", "global": "direct", "direct": "rule",
+		}[l.c.Settings.Get().Mode]
+		if next != "" {
+			_ = (&ProxyService{c: l.c}).SetMode(next)
+		}
 	}
 }
 

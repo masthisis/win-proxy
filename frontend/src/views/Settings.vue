@@ -10,6 +10,7 @@ import * as CoreSvc from "../../bindings/github.com/neurorift/neurorift/coreserv
 import * as ReportSvc from "../../bindings/github.com/neurorift/neurorift/reportservice.js";
 import * as AppSvc from "../../bindings/github.com/neurorift/neurorift/appservice.js";
 import * as Geo from "../../bindings/github.com/neurorift/neurorift/geoservice.js";
+import * as ProfileSvc from "../../bindings/github.com/neurorift/neurorift/profileservice.js";
 import type { Country } from "../../bindings/github.com/neurorift/neurorift/internal/geo/models.js";
 import type { PendingInfo, PortableInfo } from "../../bindings/github.com/neurorift/neurorift/models.js";
 import type { Settings as SettingsDoc } from "../../bindings/github.com/neurorift/neurorift/internal/settings/models.js";
@@ -49,7 +50,7 @@ function bypassOn(c: string): boolean {
 function toggleBypass(c: string): void {
   const f = form.value;
   if (!f) return;
-  if (!f.routing) f.routing = { bypass: [] };
+  if (!f.routing) f.routing = { bypass: [], autoFilter: "", autoExcludeFilter: "" } as any;
   if (!f.routing.bypass) f.routing.bypass = [];
   const i = f.routing.bypass.indexOf(c);
   if (i >= 0) f.routing.bypass.splice(i, 1);
@@ -239,6 +240,9 @@ const open = reactive<Record<string, boolean>>({
   maintenance: false,
   updates: false,
   reporting: false,
+  schedule: false,
+  integration: false,
+  enhance: false,
 });
 
 /* ---------------------------------------------------------------- */
@@ -488,6 +492,9 @@ const SECTIONS = [
   { id: "tun", label: "settings.secTun" },
   { id: "subscriptions", label: "settings.secSubscriptions" },
   { id: "routing", label: "settings.secRouting" },
+  { id: "schedule", label: "settings.secSchedule" },
+  { id: "integration", label: "settings.secIntegration" },
+  { id: "enhance", label: "settings.secEnhance" },
   { id: "updates", label: "settings.secUpdates" },
   { id: "reporting", label: "settings.secReporting" },
 ] as const;
@@ -734,6 +741,116 @@ function removeOverride(i: number): void {
   form.value?.routingOverrides?.splice(i, 1);
 }
 
+// ---- rule providers (#115) ----
+function addRuleProvider(): void {
+  if (!form.value) return;
+  form.value.ruleProviders = [
+    ...(form.value.ruleProviders ?? []),
+    { name: "", behavior: "domain", format: "yaml", url: "", intervalH: 24, target: "", viaProxy: false } as any,
+  ];
+}
+function removeRuleProvider(i: number): void {
+  form.value?.ruleProviders?.splice(i, 1);
+}
+
+// ---- schedule (#119) ----
+const DAYS = ["Su", "Mo", "Tu", "We", "Th", "Fr", "Sa"];
+function addScheduleRule(): void {
+  if (!form.value) return;
+  form.value.schedule = [
+    ...(form.value.schedule ?? []),
+    {
+      id: "sch-" + Date.now().toString(36),
+      name: "",
+      enabled: true,
+      windows: [{ days: [0, 1, 2, 3, 4, 5, 6], from: "18:00", to: "23:59" }],
+      action: "set-mode",
+      mode: "rule",
+      profileId: "",
+    } as any,
+  ];
+}
+function removeScheduleRule(i: number): void {
+  form.value?.schedule?.splice(i, 1);
+}
+function addScheduleWindow(r: any): void {
+  r.windows = [...(r.windows ?? []), { days: [0, 1, 2, 3, 4, 5, 6], from: "09:00", to: "17:00" }];
+}
+function removeScheduleWindow(r: any, i: number): void {
+  r.windows?.splice(i, 1);
+}
+function toggleScheduleDay(r: any, winIdx: number, d: number): void {
+  const w = r.windows?.[winIdx];
+  if (!w?.days) return;
+  const i = w.days.indexOf(d);
+  if (i >= 0) w.days.splice(i, 1);
+  else w.days.push(d);
+}
+
+// ---- text list helpers (one entry per line) ----
+function evLines(e: Event): string {
+  return (e.target as HTMLTextAreaElement).value;
+}
+
+function linesOf(v: string[] | undefined): string {
+  return (v ?? []).join("\n");
+}
+function setLines(v: string): string[] {
+  return v
+    .split("\n")
+    .map((x) => x.trim())
+    .filter((x) => x.length > 0);
+}
+function mapText(m: Record<string, string | undefined> | undefined): string {
+  return Object.entries(m ?? {})
+    .filter(([k, v]) => k !== "" && v !== undefined)
+    .map(([k, v]) => k + ": " + v)
+    .join("\n");
+}
+function setMapText(v: string): Record<string, string> {
+  const out: Record<string, string> = {};
+  for (const line of v.split("\n")) {
+    const t2 = line.trim();
+    if (!t2) continue;
+    const i = t2.indexOf(":");
+    if (i <= 0) continue;
+    const k = t2.slice(0, i).trim();
+    const val = t2.slice(i + 1).trim();
+    if (k && val) out[k] = val;
+  }
+  return out;
+}
+
+// ---- enhancement chain (#114) ----
+const enhanceProfileId = ref("");
+const enhanceDoc = ref("");
+const enhanceBusy = ref(false);
+function loadEnhance(): void {
+  const p = store.profiles.find((x: any) => x.id === enhanceProfileId.value);
+  enhanceDoc.value = p?.enhance ?? "";
+}
+const enhancePlaceholder = `prepend-rules:
+  - DOMAIN-SUFFIX,example.com,DIRECT
+append-proxy-groups:
+  - name: My Group
+    type: select
+    proxies: [DIRECT]
+dns:
+  enhanced-mode: redir-host`;
+
+async function saveEnhance(): Promise<void> {
+  if (!enhanceProfileId.value) return;
+  enhanceBusy.value = true;
+  try {
+    await ProfileSvc.SetEnhance(enhanceProfileId.value, enhanceDoc.value);
+    toast.info(t("settings.enhanceSaved"));
+  } catch (e) {
+    toast.error(`${t("settings.enhanceSaveFailed")}: ${errMsg(e)}`);
+  } finally {
+    enhanceBusy.value = false;
+  }
+}
+
 function moveOverride(i: number, dir: -1 | 1): void {
   const arr = form.value?.routingOverrides;
   if (!arr) return;
@@ -823,7 +940,7 @@ const countryTarget = ref("DIRECT");
 
 onMounted(() => {
   void Geo.Countries()
-    .then((list) => {
+    .then((list: any) => {
       geoCountries.value = list ?? [];
     })
     .catch(() => {
@@ -1031,6 +1148,29 @@ async function setUiLayout(layout: LayoutMode): Promise<void> {
             <span class="box" />
             <span>{{ t("settings.autostart") }}</span>
           </label>
+        </div>
+
+        <!-- LAN hardening (#155): scope + protect the shared inbound -->
+        <div v-if="form.allowLan" style="margin-top: 12px; padding-top: 10px; border-top: 1px solid var(--border)">
+          <p class="hint" style="margin: 0 0 8px">{{ t("settings.lanHardHint") }}</p>
+          <div class="form-grid">
+            <div class="field">
+              <label for="lan-allowed">{{ t("settings.lanAllowed") }}</label>
+              <textarea id="lan-allowed" class="mono" rows="2" :value="linesOf(form.lan?.allowedIps)" placeholder="192.168.1.0/24" @change="form.lan.allowedIps = setLines(evLines($event))" />
+            </div>
+            <div class="field">
+              <label for="lan-disallowed">{{ t("settings.lanDisallowed") }}</label>
+              <textarea id="lan-disallowed" class="mono" rows="2" :value="linesOf(form.lan?.disallowedIps)" placeholder="192.168.1.66/32" @change="form.lan.disallowedIps = setLines(evLines($event))" />
+            </div>
+            <div class="field">
+              <label for="lan-auth">{{ t("settings.lanAuth") }}</label>
+              <textarea id="lan-auth" class="mono" rows="2" :value="linesOf(form.lan?.authentication)" placeholder="user:password" @change="form.lan.authentication = setLines(evLines($event))" />
+            </div>
+            <div class="field">
+              <label for="lan-skip">{{ t("settings.lanSkip") }}</label>
+              <textarea id="lan-skip" class="mono" rows="2" :value="linesOf(form.lan?.skipAuthPrefixes)" placeholder="192.168.1.0/24" @change="form.lan.skipAuthPrefixes = setLines(evLines($event))" />
+            </div>
+          </div>
         </div>
 
         <!-- system proxy guard (#47) -->
@@ -1390,6 +1530,25 @@ async function setUiLayout(layout: LayoutMode): Promise<void> {
             </label>
             <p class="hint span-all" style="margin: 0">{{ t("settings.sniffHint") }}</p>
           </template>
+
+          <!-- DNS override surface (#152): hosts, split DNS, fake-ip filter -->
+          <div style="margin-top: 12px; padding-top: 10px; border-top: 1px solid var(--border)">
+            <p class="hint" style="margin: 0 0 8px">{{ t("settings.dnsAdvHint") }}</p>
+            <div class="form-grid">
+              <div class="field">
+                <label for="dns-hosts">{{ t("settings.dnsHosts") }}</label>
+                <textarea id="dns-hosts" class="mono" rows="3" :value="mapText(form.dns?.hosts)" placeholder="router.home: 192.168.1.1\nads.example.com: 0.0.0.0" @change="form.dns.hosts = setMapText(evLines($event))" />
+              </div>
+              <div class="field">
+                <label for="dns-policy">{{ t("settings.dnsPolicy") }}</label>
+                <textarea id="dns-policy" class="mono" rows="3" :value="mapText(form.dns?.nameserverPolicy)" placeholder="+.bank.example: https://doh.bank/dns-query" @change="form.dns.nameserverPolicy = setMapText(evLines($event))" />
+              </div>
+              <div class="field span-all">
+                <label for="dns-fakefilter">{{ t("settings.dnsFakeFilter") }}</label>
+                <textarea id="dns-fakefilter" class="mono" rows="2" :value="linesOf(form.dns?.fakeIpFilterExtra)" placeholder="+.bank.example\ntime.windows.com" @change="form.dns.fakeIpFilterExtra = setLines(evLines($event))" />
+              </div>
+            </div>
+          </div>
         </div>
       </section>
 
@@ -1416,6 +1575,40 @@ async function setUiLayout(layout: LayoutMode): Promise<void> {
               <option value="gvisor">gvisor</option>
               <option value="mixed">mixed</option>
             </select>
+          </div>
+          <div class="field" style="max-width: 180px">
+            <label for="tun-mtu">{{ t("settings.tunMtu") }}</label>
+            <input id="tun-mtu" v-model.number="form.tun.mtu" type="number" min="0" max="65535" placeholder="0" />
+          </div>
+          <div class="field" style="max-width: 200px">
+            <label for="tun-cc">{{ t("settings.tunCongestion") }}</label>
+            <select id="tun-cc" v-model="form.tun.congestionController">
+              <option value="">{{ t("settings.tunCongestionDefault") }}</option>
+              <option value="bbr">bbr</option>
+              <option value="cubic">cubic</option>
+            </select>
+          </div>
+          <label class="checkbox">
+            <input v-model="form.tun.strictRoute" type="checkbox" />
+            <span class="box" />
+            <span>{{ t("settings.tunStrict") }}</span>
+          </label>
+          <label class="checkbox">
+            <input v-model="form.tun.ein" type="checkbox" />
+            <span class="box" />
+            <span>{{ t("settings.tunEin") }}</span>
+          </label>
+          <div class="field span-all">
+            <label for="tun-exclude">{{ t("settings.tunRouteExclude") }}</label>
+            <textarea
+              id="tun-exclude"
+              class="mono"
+              rows="3"
+              :value="linesOf(form.tun.routeExcludeAddress)"
+              :placeholder="'192.168.50.0/24\n10.8.0.0/16'"
+              @change="form.tun.routeExcludeAddress = setLines(evLines($event))"
+            />
+            <p class="hint" style="margin: 4px 0 0">{{ t("settings.tunRouteExcludeHint") }}</p>
           </div>
           <div v-if="store.elevatedKnown && !store.elevated && !serviceRunning" class="warn-box span-all">
             <IconWarn :size="15" />
@@ -1601,6 +1794,60 @@ async function setUiLayout(layout: LayoutMode): Promise<void> {
             <input ref="ovFile" type="file" accept=".yaml,.yml,.txt" style="display: none" @change="importOverrides" />
           </div>
           <p class="hint" style="margin: 10px 0 0">{{ t("settings.routingHint") }}</p>
+
+          <!-- Auto-group node filtering (#175) -->
+          <div style="margin-top: 14px; padding-top: 10px; border-top: 1px solid var(--border)">
+            <h3 class="sub-head">{{ t("settings.autoFilterTitle") }}</h3>
+            <p class="hint" style="margin: 4px 0 8px">{{ t("settings.autoFilterHint") }}</p>
+            <div class="form-grid">
+              <div class="field">
+                <label for="auto-filter">{{ t("settings.autoFilter") }}</label>
+                <input id="auto-filter" v-model="form.routing.autoFilter" class="input mono" placeholder="(?i)IEPL|HK" />
+              </div>
+              <div class="field">
+                <label for="auto-exclude">{{ t("settings.autoExcludeFilter") }}</label>
+                <input id="auto-exclude" v-model="form.routing.autoExcludeFilter" class="input mono" placeholder="(?i)expired|expired" />
+              </div>
+            </div>
+          </div>
+
+          <!-- Rule providers (#115) -->
+          <div style="margin-top: 14px; padding-top: 10px; border-top: 1px solid var(--border)">
+            <div class="row" style="justify-content: space-between">
+              <h3 class="sub-head">{{ t("settings.ruleProviders") }}</h3>
+              <span v-if="form.ruleProviders?.length" class="badge accent">{{ form.ruleProviders.length }}</span>
+            </div>
+            <p class="hint" style="margin: 4px 0 8px">{{ t("settings.rpHint") }}</p>
+            <div v-if="!form.ruleProviders?.length" class="dim" style="padding: 4px 0 8px">{{ t("settings.rpEmpty") }}</div>
+            <div v-for="(r, i) in form.ruleProviders" :key="i" class="row" style="gap: 6px; margin-bottom: 6px; flex-wrap: wrap; align-items: center">
+              <input v-model="r.name" class="input mono" style="width: 120px" :placeholder="t('settings.rpName')" :aria-label="t('settings.rpName')" />
+              <select v-model="r.behavior" class="input" style="width: 110px" :aria-label="t('settings.rpBehavior')">
+                <option value="domain">domain</option>
+                <option value="ipcidr">ipcidr</option>
+                <option value="classical">classical</option>
+              </select>
+              <select v-model="r.format" class="input" style="width: 90px" :aria-label="t('settings.rpFormat')">
+                <option value="yaml">yaml</option>
+                <option value="text">text</option>
+                <option value="mrs">mrs</option>
+              </select>
+              <input v-model="r.url" class="input mono" style="flex: 1; min-width: 180px" placeholder="https://…/rules.yaml" :aria-label="t('settings.rpUrl')" />
+              <input v-model="r.target" class="input mono" list="ov-targets" style="width: 140px" :placeholder="t('settings.rpTarget')" :aria-label="t('settings.rpTarget')" />
+              <input v-model.number="r.intervalH" type="number" min="1" max="168" style="width: 76px" :aria-label="t('settings.rpInterval')" />
+              <label class="checkbox" :title="t('settings.rpViaProxy')">
+                <input v-model="r.viaProxy" type="checkbox" />
+                <span class="box" />
+                <span>{{ t("settings.rpViaProxy") }}</span>
+              </label>
+              <button class="btn-icon" :aria-label="t('common.delete')" :title="t('common.delete')" @click="removeRuleProvider(i)">
+                <IconTrash :size="13" />
+              </button>
+            </div>
+            <button class="btn sm" style="margin-top: 6px" @click="addRuleProvider()">
+              <IconPlus :size="13" />
+              {{ t("settings.rpAdd") }}
+            </button>
+          </div>
 
           <!-- Country routing (#122): geo database country picker -->
           <div class="country-routing">
@@ -1844,6 +2091,142 @@ async function setUiLayout(layout: LayoutMode): Promise<void> {
             </button>
             <span class="hint">{{ t("settings.uwpExemptHint") }}</span>
           </div>
+        </div>
+      </section>
+
+      <!-- Schedule-based routing (#119) -->
+      <section class="panel">
+        <button class="section-head" :aria-expanded="open.schedule" @click="open.schedule = !open.schedule">
+          <IconChevron :size="14" class="chev" :class="{ open: open.schedule }" />
+          {{ t("settings.secSchedule") }}
+          <span v-if="form.schedule?.length" class="badge accent">{{ form.schedule.length }}</span>
+        </button>
+        <div v-if="open.schedule" style="margin-top: 12px">
+          <p class="hint" style="margin: 0 0 10px">{{ t("settings.scheduleHint") }}</p>
+          <div v-if="!form.schedule?.length" class="dim" style="padding: 6px 0 10px">{{ t("settings.scheduleEmpty") }}</div>
+          <div v-for="(r, i) in form.schedule" :key="r.id ?? i" class="row" style="gap: 6px; margin-bottom: 8px; flex-wrap: wrap; align-items: center; padding: 8px; border: 1px solid var(--border); border-radius: 8px">
+            <input v-model="r.name" class="input" style="width: 160px" :placeholder="t('settings.schedName')" :aria-label="t('settings.schedName')" />
+            <label class="checkbox" :title="t('settings.schedEnabled')">
+              <input v-model="r.enabled" type="checkbox" />
+              <span class="box" />
+              <span>{{ t("settings.schedEnabled") }}</span>
+            </label>
+            <select v-model="r.action" class="input" style="width: 160px" :aria-label="t('settings.schedAction')">
+              <option value="set-mode">{{ t("settings.schedActSetMode") }}</option>
+              <option value="switch-profile">{{ t("settings.schedActSwitchProfile") }}</option>
+            </select>
+            <select v-if="r.action === 'set-mode'" v-model="r.mode" class="input" style="width: 120px" :aria-label="t('settings.schedMode')">
+              <option value="rule">rule</option>
+              <option value="global">global</option>
+              <option value="direct">direct</option>
+            </select>
+            <select v-else v-model="r.profileId" class="input" style="width: 180px" :aria-label="t('settings.schedProfile')">
+              <option v-for="p in store.profiles" :key="p.id" :value="p.id">{{ p.name }}</option>
+            </select>
+            <div v-for="(w, wi) in r.windows" :key="wi" class="row" style="gap: 4px; align-items: center; flex-wrap: wrap; width: 100%; padding-left: 4px">
+              <button
+                v-for="(d, di) in DAYS"
+                :key="d"
+                class="btn sm"
+                :class="{ 'badge accent': w.days?.includes(di) }"
+                style="min-width: 30px; padding: 2px 6px"
+                @click="toggleScheduleDay(r, wi, di)"
+              >
+                {{ d }}
+              </button>
+              <input v-model="w.from" type="time" class="input" style="width: 110px" :aria-label="t('settings.schedFrom')" />
+              <span class="dim">→</span>
+              <input v-model="w.to" type="time" class="input" style="width: 110px" :aria-label="t('settings.schedTo')" />
+              <button v-if="(r.windows?.length ?? 0) > 1" class="btn-icon" :aria-label="t('common.delete')" @click="removeScheduleWindow(r, wi)">
+                <IconTrash :size="13" />
+              </button>
+            </div>
+            <div class="row" style="gap: 8px; width: 100%">
+              <button class="btn sm" @click="addScheduleWindow(r)">
+                <IconPlus :size="13" />
+                {{ t("settings.schedAddWindow") }}
+              </button>
+              <button class="btn sm" @click="removeScheduleRule(i)">
+                <IconTrash :size="13" />
+                {{ t("common.delete") }}
+              </button>
+            </div>
+          </div>
+          <button class="btn sm" @click="addScheduleRule()">
+            <IconPlus :size="13" />
+            {{ t("settings.scheduleAdd") }}
+          </button>
+        </div>
+      </section>
+
+      <!-- Desktop integration (#153 hotkeys / #172 URL schemes) -->
+      <section class="panel">
+        <button class="section-head" :aria-expanded="open.integration" @click="open.integration = !open.integration">
+          <IconChevron :size="14" class="chev" :class="{ open: open.integration }" />
+          {{ t("settings.secIntegration") }}
+        </button>
+        <div v-if="open.integration" style="margin-top: 12px" class="form-grid">
+          <p class="hint span-all" style="margin: 0">{{ t("settings.hotkeysHint") }}</p>
+          <label class="checkbox span-all">
+            <input v-model="form.hotkeys.enable" type="checkbox" />
+            <span class="box" />
+            <span>{{ t("settings.hotkeysEnable") }}</span>
+          </label>
+          <template v-if="form.hotkeys.enable">
+            <div class="field">
+              <label for="hk-proxy">{{ t("settings.hkToggleProxy") }}</label>
+              <input id="hk-proxy" v-model="form.hotkeys.toggleProxy" class="input mono" placeholder="ctrl+alt+p" />
+            </div>
+            <div class="field">
+              <label for="hk-tun">{{ t("settings.hkToggleTun") }}</label>
+              <input id="hk-tun" v-model="form.hotkeys.toggleTun" class="input mono" placeholder="ctrl+alt+t" />
+            </div>
+            <div class="field">
+              <label for="hk-show">{{ t("settings.hkShowHide") }}</label>
+              <input id="hk-show" v-model="form.hotkeys.showHide" class="input mono" placeholder="ctrl+alt+n" />
+            </div>
+            <div class="field">
+              <label for="hk-mode">{{ t("settings.hkCycleMode") }}</label>
+              <input id="hk-mode" v-model="form.hotkeys.cycleMode" class="input mono" placeholder="ctrl+alt+m" />
+            </div>
+          </template>
+          <label class="checkbox span-all" style="margin-top: 8px">
+            <input v-model="form.urlScheme.clashInstallOptIn" type="checkbox" />
+            <span class="box" />
+            <span>{{ t("settings.urlSchemeClash") }}</span>
+          </label>
+          <p class="hint span-all" style="margin: 0">{{ t("settings.urlSchemeHint") }}</p>
+        </div>
+      </section>
+
+      <!-- Per-profile enhancement chain (#114) -->
+      <section class="panel">
+        <button class="section-head" :aria-expanded="open.enhance" @click="open.enhance = !open.enhance">
+          <IconChevron :size="14" class="chev" :class="{ open: open.enhance }" />
+          {{ t("settings.secEnhance") }}
+        </button>
+        <div v-if="open.enhance" style="margin-top: 12px">
+          <p class="hint" style="margin: 0 0 10px">{{ t("settings.enhanceHint") }}</p>
+          <div class="row" style="gap: 8px; margin-bottom: 8px; flex-wrap: wrap">
+            <select v-model="enhanceProfileId" class="input" style="min-width: 220px" @change="loadEnhance()">
+              <option value="" disabled>{{ t("settings.enhanceProfile") }}</option>
+              <option v-for="p in store.profiles" :key="p.id" :value="p.id">{{ p.name }}</option>
+            </select>
+            <button class="btn sm" :disabled="!enhanceProfileId || enhanceBusy" @click="saveEnhance()">
+              {{ t("settings.enhanceSave") }}
+            </button>
+          </div>
+          <textarea
+            v-model="enhanceDoc"
+            class="mono"
+            rows="12"
+            style="width: 100%"
+            :placeholder="enhancePlaceholder"
+          />
+          <p class="hint" style="margin: 8px 0 0">
+            {{ t("settings.enhanceDocHint") }}
+            <code>prepend-rules / append-rules / prepend-proxies / append-proxies / prepend-proxy-groups / append-proxy-groups</code>
+          </p>
         </div>
       </section>
 
