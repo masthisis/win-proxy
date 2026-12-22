@@ -1,5 +1,5 @@
 # Changelog
-## Unreleased
+## v3.1.1 — the engine stays up through updates and crashes
 
 ### Fixed: the engine could stop, or claim to run when it didn't (#184)
 
