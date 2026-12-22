@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"path"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -65,13 +66,21 @@ func TestSetupAssetName(t *testing.T) {
 // newTestManager wires a Manager against a fake github.com (httptest).
 func newTestManager(t *testing.T, current string, installed bool) (*Manager, *httptest.Server, string) {
 	t.Helper()
+	return newTestManagerSums(t, current, installed, map[string]string{
+		"checksums-all-platforms.txt": sumHex("FAKE-SETUP-EXE-" + current),
+	})
+}
+
+// newTestManagerSums also picks the checksum files the release publishes:
+// asset name -> the sum it lists for the installer.
+func newTestManagerSums(t *testing.T, current string, installed bool, sums map[string]string) (*Manager, *httptest.Server, string) {
+	t.Helper()
 	withIsolatedMirrors(t)
 
 	dir := t.TempDir()
 	statePath := filepath.Join(dir, "updatestate.json")
 
 	payload := "FAKE-SETUP-EXE-" + current
-	checksums := sumHex(payload) + "  %s\n"
 
 	var srv *httptest.Server
 	srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -86,8 +95,8 @@ func newTestManager(t *testing.T, current string, installed bool) (*Manager, *ht
 </feed>`, srv.URL, srv.URL)
 		case strings.Contains(r.URL.Path, "/releases/download/v9.9.9/NeuroRift-9.9.9-windows-x64-setup.exe"):
 			fmt.Fprint(w, payload)
-		case strings.HasSuffix(r.URL.Path, "/"+checksumsAsset):
-			fmt.Fprintf(w, checksums, "NeuroRift-9.9.9-windows-x64-setup.exe")
+		case sums[path.Base(r.URL.Path)] != "":
+			fmt.Fprintf(w, "%s  NeuroRift-9.9.9-windows-x64-setup.exe\n", sums[path.Base(r.URL.Path)])
 		default:
 			w.WriteHeader(404)
 		}
@@ -177,6 +186,37 @@ func TestDownload_VerifyChecksum_Ready(t *testing.T) {
 	p := m.loadState()
 	if p.SetupPath != setup || p.ReadyTag != "v9.9.9" {
 		t.Fatalf("persisted = %+v", p)
+	}
+}
+
+func TestDownload_Checksums(t *testing.T) {
+	good, bad := sumHex("FAKE-SETUP-EXE-1.0.3"), sumHex("something else")
+	for _, tc := range []struct {
+		name       string
+		sums       map[string]string
+		state      string
+		unverified bool
+	}{
+		{"published name", map[string]string{"checksums-all-platforms.txt": good}, StateReady, false},
+		{"old name", map[string]string{"checksums-windows-x64.txt": good}, StateReady, false},
+		{"mismatch", map[string]string{"checksums-all-platforms.txt": bad}, StateError, false},
+		{"mismatch is final", map[string]string{"checksums-all-platforms.txt": bad, "checksums-windows-x64.txt": good}, StateError, false},
+		{"unreachable", nil, StateReady, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			m, _, dir := newTestManagerSums(t, "1.0.3", true, tc.sums)
+			if _, err := m.Check(context.Background(), false); err != nil {
+				t.Fatal(err)
+			}
+			st, _ := m.Download(context.Background())
+			if st.State != tc.state || st.Unverified != tc.unverified {
+				t.Fatalf("status = %+v", st)
+			}
+			_, err := os.Stat(filepath.Join(dir, SetupAssetName("v9.9.9")))
+			if kept := err == nil; kept != (tc.state == StateReady) {
+				t.Fatalf("installer kept = %v", kept)
+			}
+		})
 	}
 }
 

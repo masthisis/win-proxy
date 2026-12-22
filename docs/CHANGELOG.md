@@ -21,6 +21,13 @@
 - After a port change NeuroRift still recognises its own proxy, so it is no
   longer left behind.
 
+### Fixed: app updates are now really checked (#191)
+
+- The updater looked for a checksum file that releases don't publish, so the
+  check never ran. It now uses the published one.
+- If the checksum can't be reached, you can still install, and Settings says
+  clearly that the update wasn't verified.
+
 ## v3.1.1 — the engine stays up through updates and crashes
 
 ### Fixed: the engine could stop, or claim to run when it didn't (#184)

@@ -74,6 +74,15 @@ export class Status {
              */
             this["notify"] = undefined;
         }
+        if (/** @type {any} */(false)) {
+            /**
+             * Unverified is true when an update is ready but no checksum file could
+             * be reached, so nobody confirmed the download is the published one.
+             * @member
+             * @type {boolean | undefined}
+             */
+            this["unverified"] = undefined;
+        }
 
         Object.assign(this, $$source);
     }

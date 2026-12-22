@@ -1922,6 +1922,11 @@ async function setUiLayout(layout: LayoutMode): Promise<void> {
             </div>
           </div>
 
+          <div v-if="upd?.state === 'ready' && upd.unverified" class="error-box" style="margin-top: 10px">
+            <IconWarn :size="15" />
+            <span>{{ t("update.unverified") }}</span>
+          </div>
+
           <div v-if="!upd?.installed && upd?.state === 'available'" class="error-box" style="margin-top: 10px">
             <IconWarn :size="15" />
             <span>{{ t("update.portableHint") }}</span>
