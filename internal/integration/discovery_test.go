@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/neurorift/neurorift/internal/discovery"
+	"github.com/neurorift/neurorift/internal/nr"
 )
 
 // TestDiscovery_AddAndConnect (issue #181, acceptance): accepting a found
@@ -85,16 +86,57 @@ func TestDiscovery_AddAndConnect(t *testing.T) {
 	}
 
 	// The proof: ordinary traffic through the main inbound uses the phone.
-	afterConnect := tunnels.Load()
-	if afterConnect == before {
+	if tunnels.Load() == before {
 		t.Fatal("the connection check did not pass through the proxy")
 	}
-	client := &http.Client{Timeout: 5 * time.Second, Transport: &http.Transport{
+	client := &http.Client{Timeout: 5 * time.Second, Transport: &http.Transport{DisableKeepAlives: true,
 		Proxy: http.ProxyURL(mustURL("http://127.0.0.1:" + itoa(f.set.Get().Ports.Mixed)))}}
-	if resp, err := client.Get("http://nr-test.invalid/"); err == nil { // the name does not resolve
-		resp.Body.Close()
+	usesPhone := func() bool {
+		n := tunnels.Load()
+		if resp, err := client.Get("http://nr-test.invalid/"); err == nil { // the name does not resolve
+			resp.Body.Close()
+		}
+		return tunnels.Load() > n
 	}
-	if tunnels.Load() == afterConnect {
+	if !usesPhone() {
 		t.Fatal("main traffic bypassed the discovered proxy")
+	}
+
+	// Global mode ignores the node selector: the core's GLOBAL group rules.
+	api := f.eng.API()
+	if err := api.SetMode(ctx, "global"); err != nil {
+		t.Fatal(err)
+	}
+	if err := api.SelectProxy(ctx, "GLOBAL", "DIRECT"); err != nil {
+		t.Fatal(err)
+	}
+	if usesPhone() {
+		t.Fatal("test setup: GLOBAL=DIRECT should bypass the proxy")
+	}
+	if _, err := conn.Add(ctx, id, "", "", true); err != nil {
+		t.Fatalf("connect in global mode: %v", err)
+	}
+	if !usesPhone() {
+		t.Fatal("global mode bypassed the discovered proxy")
+	}
+
+	// An endpoint of the user's own profile is not suggested, but "in use"
+	// only while it is selected.
+	own, err := f.profiles.AddFromText(ctx, "http://"+id+"#Mine\nhttp://"+f.nodeHost+"#Second", "Own")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := f.profiles.SetActive(ctx, own.ID); err != nil {
+		t.Fatal(err)
+	}
+	for node, inUse := range map[string]bool{"Second": false, "Mine": true} {
+		if !waitFor(t, 10*time.Second, "select "+node, func() bool {
+			return api.SelectProxy(ctx, nr.GroupNodeSelect, node) == nil
+		}) {
+			t.Fatalf("cannot select %s", node)
+		}
+		if p := disc.List(ctx).Proxies[0]; p.InUse != inUse || p.Suggest {
+			t.Fatalf("%s selected: %+v", node, p)
+		}
 	}
 }

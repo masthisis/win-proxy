@@ -20,10 +20,11 @@ const protocols = computed(() =>
 const usable = computed(() => props.proxy.verified || props.proxy.needsAuth);
 const blocked = computed(() => busy.value !== null || (props.proxy.needsAuth && !user.value.trim()));
 
-/** Is anything on this computer sent to the engine right now? */
-function trafficRouted(): boolean {
+/** Says what is still missing before this computer's traffic uses the proxy. */
+function connectedKey(): string {
+  if (store.mode === "direct") return "discovery.connectedDirect";
   const viaProxy = !!store.sysProxy?.enabled || store.proxyMode?.mode === "pac";
-  return store.mode !== "direct" && (viaProxy || !!store.settings?.tun?.enable);
+  return viaProxy || store.settings?.tun?.enable ? "discovery.connected" : "discovery.connectedIdle";
 }
 
 async function add(connect: boolean): Promise<void> {
@@ -32,8 +33,7 @@ async function add(connect: boolean): Promise<void> {
   try {
     const res = await Discovery.Add(props.proxy.id, user.value.trim(), pass.value, connect);
     if (!connect) toast.success(t("discovery.added", { node: res?.node ?? props.proxy.id }));
-    else if (trafficRouted()) toast.success(t("discovery.connected", { id: props.proxy.id }));
-    else toast.info(t("discovery.connectedIdle", { id: props.proxy.id }));
+    else toast.success(t(connectedKey(), { id: props.proxy.id }));
   } catch (e) {
     toast.error(errMsg(e));
   } finally {

@@ -100,6 +100,13 @@ type State struct {
 	Proxies  []Proxy `json:"proxies"`
 }
 
+// Usage describes what the user already does with an endpoint.
+type Usage struct {
+	Saved bool // a node of the "LAN proxies" profile
+	Known bool // a node of the user's own active profile: do not suggest it
+	InUse bool // currently selected in the running core
+}
+
 type entry struct {
 	finding
 	addr   netip.AddrPort
@@ -118,9 +125,9 @@ type Manager struct {
 	bus      *bus.Bus
 	log      *slog.Logger
 
-	// Usage reports whether an endpoint is saved / in use. Optional; set
-	// it before Run.
-	Usage func(ctx context.Context, ip string, port int) (saved, inUse bool)
+	// Usage relates an endpoint to the user's profiles. Optional; set it
+	// before Run.
+	Usage func(ctx context.Context, ip string, port int) Usage
 
 	// Source lists the connected networks; tests replace it.
 	Source func() ([]Network, error)
@@ -416,9 +423,10 @@ func (m *Manager) List(ctx context.Context) State {
 	for i := range st.Proxies {
 		p := &st.Proxies[i]
 		if m.Usage != nil {
-			p.Saved, p.InUse = m.Usage(ctx, p.IP, p.Port)
+			u := m.Usage(ctx, p.IP, p.Port)
+			p.Saved, p.InUse = u.Saved, u.InUse
+			p.Suggest = p.Suggest && !u.InUse && !u.Known
 		}
-		p.Suggest = p.Suggest && !p.InUse
 	}
 	sort.Slice(st.Proxies, func(i, j int) bool {
 		a, b := st.Proxies[i], st.Proxies[j]

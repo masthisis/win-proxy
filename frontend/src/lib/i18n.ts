@@ -593,6 +593,7 @@ const en: Record<string, string> = {
 
   // ---- LAN proxy discovery (#181) ----
   "discovery.title": "Proxy found on your network",
+  "discovery.listTitle": "Proxies on this network",
   "discovery.gateway": "hotspot / router",
   "discovery.device": "device on this network",
   "discovery.tcpOnly": "TCP only",
@@ -607,6 +608,7 @@ const en: Record<string, string> = {
   "discovery.added": "“{node}” saved in LAN proxies",
   "discovery.connected": "Connected through {id}",
   "discovery.connectedIdle": "{id} is ready. Turn on System Proxy or TUN to use it on this computer.",
+  "discovery.connectedDirect": "{id} is ready, but Direct mode is on. Switch to Rule or Global to use it.",
   "discovery.scan": "Scan network",
   "discovery.scanning": "Scanning network…",
   "discovery.scanHint": "Look for HTTP and SOCKS proxies on this network. Can take over a minute.",
@@ -1199,6 +1201,7 @@ const fa: Record<string, string> = {
 
   // ---- LAN proxy discovery (#181) ----
   "discovery.title": "پروکسی در شبکه شما پیدا شد",
+  "discovery.listTitle": "پروکسی‌های این شبکه",
   "discovery.gateway": "هات‌اسپات / روتر",
   "discovery.device": "دستگاهی در همین شبکه",
   "discovery.tcpOnly": "فقط TCP",
@@ -1213,6 +1216,7 @@ const fa: Record<string, string> = {
   "discovery.added": "«{node}» در LAN proxies ذخیره شد",
   "discovery.connected": "اتصال از طریق {id} برقرار شد",
   "discovery.connectedIdle": "{id} آماده است. برای استفاده در این رایانه، پروکسی سیستم یا TUN را روشن کنید.",
+  "discovery.connectedDirect": "{id} آماده است، اما حالت Direct روشن است. برای استفاده، به حالت Rule یا Global بروید.",
   "discovery.scan": "اسکن شبکه",
   "discovery.scanning": "در حال اسکن شبکه…",
   "discovery.scanHint": "جستجوی پروکسی‌های HTTP و SOCKS در این شبکه. ممکن است بیش از یک دقیقه طول بکشد.",

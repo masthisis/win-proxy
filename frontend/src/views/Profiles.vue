@@ -506,7 +506,7 @@ if (typeof window !== "undefined") {
     <!-- proxies on the local network (#181) -->
     <section v-if="foundProxies.length || (scanned && !scanBusy)" class="panel">
       <header class="panel-head">
-        <h2>{{ t("discovery.title") }}</h2>
+        <h2>{{ t("discovery.listTitle") }}</h2>
       </header>
       <DiscoveryItem v-for="p in foundProxies" :key="p.id" :proxy="p" />
       <p v-if="!foundProxies.length" class="dim small">{{ t("discovery.none") }}</p>

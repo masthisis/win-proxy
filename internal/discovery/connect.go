@@ -6,7 +6,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"slices"
 	"time"
 
 	"github.com/neurorift/neurorift/internal/engine"
@@ -57,6 +56,9 @@ func (c *Connector) Add(ctx context.Context, id, user, pass string, connect bool
 	if err := c.selectNode(ctx, node); err != nil {
 		return res, fmt.Errorf("select %s: %w", node, err)
 	}
+	if err := c.routeGlobal(ctx); err != nil {
+		return res, fmt.Errorf("route global mode through %s: %w", node, err)
+	}
 	s, err := c.NetTest.TestNodeLatency(ctx, node)
 	if err != nil {
 		return res, fmt.Errorf("%s was added, but no traffic passes through it: %w", node, err)
@@ -100,31 +102,60 @@ func (c *Connector) selectNode(ctx context.Context, node string) error {
 	}
 }
 
-// Usage implements Manager.Usage. A saved endpoint counts as in use only
-// while it is the selected node; the "LAN proxies" profile being active is
-// not enough, it may hold several.
-func (c *Connector) Usage(ctx context.Context, ip string, port int) (saved, inUse bool) {
-	var lanNode string
-	if lan, ok := c.Profiles.LANProfile(); ok {
-		lanNode = c.Profiles.EndpointNode(lan.ID, ip, port)
+// groupGlobal is the core's built-in selector. In global mode it decides
+// where traffic goes, regardless of the generated groups.
+const groupGlobal = "GLOBAL"
+
+// routeGlobal points global mode at the node selector. Other modes do not
+// use GLOBAL, so the user's choice there is left alone.
+func (c *Connector) routeGlobal(ctx context.Context) error {
+	api := c.Engine.API()
+	if api == nil {
+		return errors.New("engine is not running")
 	}
-	saved = lanNode != ""
+	mode, err := api.GetMode(ctx)
+	if err != nil || mode != "global" {
+		return err
+	}
+	return api.SelectProxy(ctx, groupGlobal, nr.GroupNodeSelect)
+}
+
+// Usage implements Manager.Usage. An endpoint is in use only while the
+// running core has its node selected; being part of the active profile is
+// not enough.
+func (c *Connector) Usage(ctx context.Context, ip string, port int) (u Usage) {
+	if lan, ok := c.Profiles.LANProfile(); ok {
+		u.Saved = c.Profiles.EndpointNode(lan.ID, ip, port) != ""
+	}
 	active, ok := c.Profiles.Active()
 	if !ok {
-		return saved, false
+		return u
 	}
-	if active.Source != profile.SourceLAN {
-		return saved, c.Profiles.EndpointNode(active.ID, ip, port) != ""
+	node := c.Profiles.EndpointNode(active.ID, ip, port)
+	if node == "" {
+		return u
 	}
+	// The LAN profile may hold old addresses next to this one, so there
+	// the suggestion stays useful until the node is really selected.
+	u.Known = active.Source != profile.SourceLAN
 	api := c.Engine.API()
-	if !saved || api == nil || c.Engine.Status().State != nr.CoreRunning {
-		return saved, false
+	if api == nil || c.Engine.Status().State != nr.CoreRunning {
+		return u
 	}
 	ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
 	defer cancel()
 	proxies, err := api.Proxies(ctx)
 	if err != nil {
-		return saved, false
+		return u
 	}
-	return saved, slices.Contains([]string{lanNode, nr.GroupAutoSelect}, proxies[nr.GroupNodeSelect].Now)
+	for name, g := range proxies {
+		// The speed-test group is switched by every latency test.
+		if g.Now == node && name != nr.GroupSpeedTest && name != groupGlobal {
+			// An automatic group counts only while it is selected.
+			if g.Type == "Selector" || proxies[nr.GroupNodeSelect].Now == name {
+				u.InUse = true
+			}
+		}
+	}
+	return u
 }
