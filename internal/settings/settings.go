@@ -20,6 +20,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/neurorift/neurorift/internal/nr"
 	"github.com/neurorift/neurorift/internal/rulescript"
 )
 
@@ -140,6 +141,58 @@ type RuleProvider struct {
 	// (mihomo provider `proxy` field) — for censored networks where raw
 	//.githubusercontent is unreachable.
 	ViaProxy bool `json:"viaProxy"`
+}
+
+// CustomGroup is one user-defined proxy-group (#198): a first-class mihomo
+// group — select / url-test / fallback / load-balance, the stable core set
+// (relay was removed from the core; smart exists only in Alpha) — generated
+// into every config beyond the built-in trio, with node include/exclude
+// filters, its own health-check URL and interval, url-test tolerance and
+// load-balance strategy. Groups show up in the Proxies view and are
+// immediately usable as routing targets (overrides, rule-providers, rule
+// scripts, country routing pickers list live groups from the core API).
+type CustomGroup struct {
+	// Name is the group label shown in the Proxies view. Unique; never
+	// a built-in group name or a core policy name (DIRECT, REJECT,
+	// GLOBAL, …) — reserved rows are dropped by the sanitizer, and the
+	// generator additionally skips names that collide with generated
+	// chain entries.
+	Name string `json:"name"`
+	// Type: select | url-test | fallback | load-balance (mihomo
+	// v1.19.x stable set). Unknown types fall back to select.
+	Type string `json:"type"`
+	// Filter is the mihomo `filter` regex on member node names
+	// (backtick separates alternatives); empty = every member node.
+	Filter string `json:"filter"`
+	// ExcludeFilter is the mihomo `exclude-filter` regex — prunes
+	// junk prefixes / dead relays the subscription ships.
+	ExcludeFilter string `json:"excludeFilter"`
+	// ExcludeType prunes members by node type ("Shadowsocks|Http",
+	// plain tokens split on |, no regex — mihomo semantics).
+	ExcludeType string `json:"excludeType"`
+	// URL overrides the group health-check URL; empty = the provider
+	// health-check URL (the app's test URL) as the core resolves it.
+	URL string `json:"url"`
+	// IntervalSec is the health-check interval in seconds
+	// (30..86400; 0 = core default 300, only meaningful for the
+	// auto-deciding types, never emitted for select).
+	IntervalSec int `json:"intervalSec"`
+	// Tolerance is the url-test switch tolerance in ms (0..1000;
+	// 0 = omit — the core then switches on any measured gain).
+	Tolerance int `json:"tolerance"`
+	// Strategy is the load-balance strategy: round-robin |
+	// consistent-hashing | sticky-sessions (core default round-robin
+	// when omitted).
+	Strategy string `json:"strategy"`
+	// IncludeDirect prepends DIRECT to a select group's member list
+	// (one-click "browse locally, proxy on demand" groups).
+	IncludeDirect bool `json:"includeDirect"`
+	// Hidden sets the mihomo `hidden` flag — third-party dashboards
+	// keep the group out of their lists; NeuroRift still shows it.
+	Hidden bool `json:"hidden"`
+	// Enabled gates inclusion in generated configs without deleting
+	// the row (disabled rows survive in settings untouched).
+	Enabled bool `json:"enabled"`
 }
 
 // Hotkeys are global OS hotkeys (#153 — Windows RegisterHotKey; working
@@ -559,6 +612,11 @@ type Settings struct {
 	Schedule []ScheduleRule `json:"schedule"`
 	// URLScheme configures one-click import handlers (#172).
 	URLScheme URLScheme `json:"urlScheme"`
+	// CustomGroups are user-defined proxy-groups (#198): select/url-test/
+	// fallback/load-balance groups generated beyond the built-in trio,
+	// with node filters and health-check tuning; every group is a valid
+	// routing target everywhere targets are picked.
+	CustomGroups []CustomGroup `json:"customGroups"`
 }
 
 // Default returns the factory settings.
@@ -642,6 +700,7 @@ func Default() Settings {
 		},
 		Schedule:      []ScheduleRule{},
 		RuleProviders: []RuleProvider{},
+		CustomGroups:  []CustomGroup{},
 		BypassDomains: []string{
 			"localhost", "127.*", "10.*", "172.16.*", "172.17.*", "172.18.*",
 			"172.19.*", "172.2*.*", "172.30.*", "172.31.*", "192.168.*", "<local>",
@@ -724,6 +783,7 @@ func (s *Settings) validate() {
 	s.Routing.AutoFilter = sanitizeRegex(s.Routing.AutoFilter)
 	s.Routing.AutoExcludeFilter = sanitizeRegex(s.Routing.AutoExcludeFilter)
 	s.RuleProviders = sanitizeRuleProviders(s.RuleProviders)
+	s.CustomGroups = sanitizeCustomGroups(s.CustomGroups)
 	s.Hotkeys.ToggleProxy = sanitizeCombo(s.Hotkeys.ToggleProxy)
 	s.Hotkeys.ToggleTun = sanitizeCombo(s.Hotkeys.ToggleTun)
 	s.Hotkeys.ShowHide = sanitizeCombo(s.Hotkeys.ShowHide)
@@ -1030,7 +1090,8 @@ func NeedsConfigReload(a, b Settings) bool {
 		!kcpEqual(a.KCP, b.KCP) ||
 		!routingOverridesEqual(a.RoutingOverrides, b.RoutingOverrides) ||
 		!proxyChainsEqual(a.ProxyChains, b.ProxyChains) ||
-		!ruleScriptsEqual(a.RuleScripts, b.RuleScripts)
+		!ruleScriptsEqual(a.RuleScripts, b.RuleScripts) ||
+		!customGroupsEqual(a.CustomGroups, b.CustomGroups)
 }
 
 // proxyChainsEqual compares two chain lists (order must match — the
@@ -1075,6 +1136,21 @@ func ruleScriptsEqual(a, b []RuleScript) bool {
 	for i := range a {
 		if a[i].ID != b[i].ID || a[i].Name != b[i].Name ||
 			a[i].Enabled != b[i].Enabled || a[i].Source != b[i].Source {
+			return false
+		}
+	}
+	return true
+}
+
+// customGroupsEqual compares two custom-group lists (order must match —
+// the generated config materializes groups in list order). Every field is
+// behavior, so a plain element-wise compare is correct here.
+func customGroupsEqual(a, b []CustomGroup) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for i := range a {
+		if a[i] != b[i] {
 			return false
 		}
 	}
@@ -1195,8 +1271,128 @@ func sanitizeRuleProviders(in []RuleProvider) []RuleProvider {
 	return out
 }
 
+// customGroupReserved names a custom group may never take: the generated
+// built-ins (internal/nr constants), the core's implicit policies and the
+// special routing targets. A collision would either shadow a group the
+// engine drives itself or confuse the core's name resolution.
+var customGroupReserved = map[string]bool{
+	nr.GroupSpeedTest:  true,
+	nr.GroupNodeSelect: true,
+	nr.GroupAutoSelect: true,
+	"DIRECT":           true,
+	"REJECT":           true,
+	"REJECT-DROP":      true,
+	"PASS":             true,
+	"COMPATIBLE":       true,
+	"GLOBAL":           true,
+}
+
+// sanitizeCustomGroups validates every custom-group row (#198): unique
+// non-reserved name, type from the stable core set (select / url-test /
+// fallback / load-balance — relay was removed from the core, smart is
+// Alpha-only), strategy from the core set, regex filters must compile
+// (an invalid regex would make the core reject the whole config — same
+// policy as #175), exclude-type kept to plain tokens, URL http(s), sane
+// intervals. Malformed rows are dropped, never fatal.
+func sanitizeCustomGroups(in []CustomGroup) []CustomGroup {
+	if len(in) == 0 {
+		return []CustomGroup{}
+	}
+	seen := map[string]bool{}
+	out := make([]CustomGroup, 0, len(in))
+	for _, g := range in {
+		g.Name = strings.TrimSpace(g.Name)
+		if g.Name == "" || len(g.Name) > 64 || seen[g.Name] || customGroupReserved[g.Name] {
+			continue
+		}
+		switch g.Type {
+		case "url-test", "fallback", "load-balance":
+		case "select":
+		default:
+			g.Type = "select"
+		}
+		// Per-type fields: url-test owns tolerance, load-balance owns
+		// strategy; the other types ignore both (kept zeroed so stale
+		// values from a switched type never leak into the config).
+		if g.Type != "url-test" {
+			g.Tolerance = 0
+		}
+		if g.Type != "load-balance" {
+			g.Strategy = ""
+		}
+		if g.Strategy != "" {
+			switch g.Strategy {
+			case "round-robin", "consistent-hashing", "sticky-sessions":
+			default:
+				g.Strategy = ""
+			}
+		}
+		if g.Type == "select" {
+			// select never auto-decides; health-check knobs are noise.
+			g.IntervalSec = 0
+			g.URL = ""
+		} else {
+			if g.IntervalSec != 0 {
+				g.IntervalSec = clampInt(g.IntervalSec, 30, 24*3600, 300)
+			}
+			g.URL = strings.TrimSpace(g.URL)
+			if g.URL != "" && !strings.HasPrefix(g.URL, "http://") && !strings.HasPrefix(g.URL, "https://") {
+				g.URL = ""
+			}
+			if g.URL != "" && len(g.URL) > 512 {
+				g.URL = ""
+			}
+		}
+		if g.Tolerance != 0 {
+			g.Tolerance = clampInt(g.Tolerance, 10, 1000, 50)
+		}
+		g.Filter = sanitizeRegex(g.Filter)
+		g.ExcludeFilter = sanitizeRegex(g.ExcludeFilter)
+		g.ExcludeType = sanitizeExcludeType(g.ExcludeType)
+		seen[g.Name] = true
+		out = append(out, g)
+		if len(out) >= 32 {
+			break
+		}
+	}
+	return out
+}
+
+// sanitizeExcludeType normalizes the mihomo `exclude-type` value: plain
+// node-type tokens split on | (NO regex — core semantics), each kept to
+// word characters, at most 8 tokens, 96 chars total.
+func sanitizeExcludeType(in string) string {
+	in = strings.TrimSpace(in)
+	if in == "" {
+		return ""
+	}
+	tokens := strings.Split(in, "|")
+	out := make([]string, 0, len(tokens))
+	seen := map[string]bool{}
+	for _, t := range tokens {
+		t = strings.TrimSpace(t)
+		if t == "" || len(t) > 32 || !wordRe.MatchString(t) || seen[strings.ToLower(t)] {
+			continue
+		}
+		seen[strings.ToLower(t)] = true
+		out = append(out, t)
+		if len(out) >= 8 {
+			break
+		}
+	}
+	s := strings.Join(out, "|")
+	if len(s) > 96 {
+		return ""
+	}
+	return s
+}
+
 // ruleProviderNameRe: mihomo provider keys must be YAML-safe identifiers.
 var ruleProviderNameRe = regexp.MustCompile(`^[A-Za-z0-9_-]{1,64}$`)
+
+// wordRe matches one plain node-type token for mihomo `exclude-type`
+// (no regex metacharacters — the core splits the value on | verbatim).
+var wordRe = regexp.MustCompile(`^[A-Za-z0-9_-]{1,32}$`)
 
 // sanitizeCombo validates one hotkey combo ("ctrl+alt+p"): 1-3 known
 // modifiers + exactly one final letter/digit. Invalid combos become ""

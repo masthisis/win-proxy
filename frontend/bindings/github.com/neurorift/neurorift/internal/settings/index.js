@@ -4,6 +4,7 @@
 
 export {
     Core,
+    CustomGroup,
     DNS,
     Discovery,
     Failover,

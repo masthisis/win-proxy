@@ -64,6 +64,150 @@ export class Core {
 }
 
 /**
+ * CustomGroup is one user-defined proxy-group (#198): a first-class mihomo
+ * group — select / url-test / fallback / load-balance, the stable core set
+ * (relay was removed from the core; smart exists only in Alpha) — generated
+ * into every config beyond the built-in trio, with node include/exclude
+ * filters, its own health-check URL and interval, url-test tolerance and
+ * load-balance strategy. Groups show up in the Proxies view and are
+ * immediately usable as routing targets (overrides, rule-providers, rule
+ * scripts, country routing pickers list live groups from the core API).
+ */
+export class CustomGroup {
+    /**
+     * Creates a new CustomGroup instance.
+     * @param {Partial<CustomGroup>} [$$source = {}] - The source object to create the CustomGroup.
+     */
+    constructor($$source = {}) {
+        if (!("name" in $$source)) {
+            /**
+             * Name is the group label shown in the Proxies view. Unique; never
+             * a built-in group name or a core policy name (DIRECT, REJECT,
+             * GLOBAL, …) — reserved rows are dropped by the sanitizer, and the
+             * generator additionally skips names that collide with generated
+             * chain entries.
+             * @member
+             * @type {string}
+             */
+            this["name"] = "";
+        }
+        if (!("type" in $$source)) {
+            /**
+             * Type: select | url-test | fallback | load-balance (mihomo
+             * v1.19.x stable set). Unknown types fall back to select.
+             * @member
+             * @type {string}
+             */
+            this["type"] = "";
+        }
+        if (!("filter" in $$source)) {
+            /**
+             * Filter is the mihomo `filter` regex on member node names
+             * (backtick separates alternatives); empty = every member node.
+             * @member
+             * @type {string}
+             */
+            this["filter"] = "";
+        }
+        if (!("excludeFilter" in $$source)) {
+            /**
+             * ExcludeFilter is the mihomo `exclude-filter` regex — prunes
+             * junk prefixes / dead relays the subscription ships.
+             * @member
+             * @type {string}
+             */
+            this["excludeFilter"] = "";
+        }
+        if (!("excludeType" in $$source)) {
+            /**
+             * ExcludeType prunes members by node type ("Shadowsocks|Http",
+             * plain tokens split on |, no regex — mihomo semantics).
+             * @member
+             * @type {string}
+             */
+            this["excludeType"] = "";
+        }
+        if (!("url" in $$source)) {
+            /**
+             * URL overrides the group health-check URL; empty = the provider
+             * health-check URL (the app's test URL) as the core resolves it.
+             * @member
+             * @type {string}
+             */
+            this["url"] = "";
+        }
+        if (!("intervalSec" in $$source)) {
+            /**
+             * IntervalSec is the health-check interval in seconds
+             * (30..86400; 0 = core default 300, only meaningful for the
+             * auto-deciding types, never emitted for select).
+             * @member
+             * @type {number}
+             */
+            this["intervalSec"] = 0;
+        }
+        if (!("tolerance" in $$source)) {
+            /**
+             * Tolerance is the url-test switch tolerance in ms (0..1000;
+             * 0 = omit — the core then switches on any measured gain).
+             * @member
+             * @type {number}
+             */
+            this["tolerance"] = 0;
+        }
+        if (!("strategy" in $$source)) {
+            /**
+             * Strategy is the load-balance strategy: round-robin |
+             * consistent-hashing | sticky-sessions (core default round-robin
+             * when omitted).
+             * @member
+             * @type {string}
+             */
+            this["strategy"] = "";
+        }
+        if (!("includeDirect" in $$source)) {
+            /**
+             * IncludeDirect prepends DIRECT to a select group's member list
+             * (one-click "browse locally, proxy on demand" groups).
+             * @member
+             * @type {boolean}
+             */
+            this["includeDirect"] = false;
+        }
+        if (!("hidden" in $$source)) {
+            /**
+             * Hidden sets the mihomo `hidden` flag — third-party dashboards
+             * keep the group out of their lists; NeuroRift still shows it.
+             * @member
+             * @type {boolean}
+             */
+            this["hidden"] = false;
+        }
+        if (!("enabled" in $$source)) {
+            /**
+             * Enabled gates inclusion in generated configs without deleting
+             * the row (disabled rows survive in settings untouched).
+             * @member
+             * @type {boolean}
+             */
+            this["enabled"] = false;
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new CustomGroup instance from a string or object.
+     * @param {any} [$$source = {}]
+     * @returns {CustomGroup}
+     */
+    static createFrom($$source = {}) {
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        return new CustomGroup(/** @type {Partial<CustomGroup>} */($$parsedSource));
+    }
+}
+
+/**
  * DNS controls the generated mihomo dns block.
  */
 export class DNS {
@@ -1627,6 +1771,17 @@ export class Settings {
              */
             this["urlScheme"] = (new URLScheme());
         }
+        if (!("customGroups" in $$source)) {
+            /**
+             * CustomGroups are user-defined proxy-groups (#198): select/url-test/
+             * fallback/load-balance groups generated beyond the built-in trio,
+             * with node filters and health-check tuning; every group is a valid
+             * routing target everywhere targets are picked.
+             * @member
+             * @type {CustomGroup[]}
+             */
+            this["customGroups"] = [];
+        }
 
         Object.assign(this, $$source);
     }
@@ -1666,6 +1821,7 @@ export class Settings {
         const $$createField35_0 = $$createType34;
         const $$createField36_0 = $$createType36;
         const $$createField37_0 = $$createType37;
+        const $$createField38_0 = $$createType39;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("ports" in $$parsedSource) {
             $$parsedSource["ports"] = $$createField7_0($$parsedSource["ports"]);
@@ -1753,6 +1909,9 @@ export class Settings {
         }
         if ("urlScheme" in $$parsedSource) {
             $$parsedSource["urlScheme"] = $$createField37_0($$parsedSource["urlScheme"]);
+        }
+        if ("customGroups" in $$parsedSource) {
+            $$parsedSource["customGroups"] = $$createField38_0($$parsedSource["customGroups"]);
         }
         return new Settings(/** @type {Partial<Settings>} */($$parsedSource));
     }
@@ -2266,3 +2425,5 @@ const $$createType34 = Hotkeys.createFrom;
 const $$createType35 = ScheduleRule.createFrom;
 const $$createType36 = $Create.Array($$createType35);
 const $$createType37 = URLScheme.createFrom;
+const $$createType38 = CustomGroup.createFrom;
+const $$createType39 = $Create.Array($$createType38);

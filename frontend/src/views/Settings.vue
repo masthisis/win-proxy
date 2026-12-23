@@ -753,6 +753,31 @@ function removeRuleProvider(i: number): void {
   form.value?.ruleProviders?.splice(i, 1);
 }
 
+// ---- custom proxy-groups (#198) ----
+function addCustomGroup(): void {
+  if (!form.value) return;
+  form.value.customGroups = [
+    ...(form.value.customGroups ?? []),
+    {
+      name: "",
+      type: "select",
+      filter: "",
+      excludeFilter: "",
+      excludeType: "",
+      url: "",
+      intervalSec: 0,
+      tolerance: 0,
+      strategy: "",
+      includeDirect: false,
+      hidden: false,
+      enabled: true,
+    } as any,
+  ];
+}
+function removeCustomGroup(i: number): void {
+  form.value?.customGroups?.splice(i, 1);
+}
+
 // ---- schedule (#119) ----
 const DAYS = ["Su", "Mo", "Tu", "We", "Th", "Fr", "Sa"];
 function addScheduleRule(): void {
@@ -1860,6 +1885,59 @@ async function setUiLayout(layout: LayoutMode): Promise<void> {
             <button class="btn sm" style="margin-top: 6px" @click="addRuleProvider()">
               <IconPlus :size="13" />
               {{ t("settings.rpAdd") }}
+            </button>
+          </div>
+
+          <!-- Custom proxy-groups (#198) -->
+          <div style="margin-top: 14px; padding-top: 10px; border-top: 1px solid var(--border)">
+            <div class="row" style="justify-content: space-between">
+              <h3 class="sub-head">{{ t("settings.customGroups") }}</h3>
+              <span v-if="form.customGroups?.length" class="badge accent">{{ form.customGroups.length }}</span>
+            </div>
+            <p class="hint" style="margin: 4px 0 8px">{{ t("settings.cgHint") }}</p>
+            <div v-if="!form.customGroups?.length" class="dim" style="padding: 4px 0 8px">{{ t("settings.cgEmpty") }}</div>
+            <div v-for="(g, i) in form.customGroups" :key="i" class="row" style="gap: 6px; margin-bottom: 6px; flex-wrap: wrap; align-items: center">
+              <input v-model="g.name" class="input mono" style="width: 130px" :placeholder="t('settings.cgName')" :aria-label="t('settings.cgName')" />
+              <select v-model="g.type" class="input" style="width: 120px" :aria-label="t('settings.cgType')">
+                <option value="select">select</option>
+                <option value="url-test">url-test</option>
+                <option value="fallback">fallback</option>
+                <option value="load-balance">load-balance</option>
+              </select>
+              <input v-model="g.filter" class="input mono" style="flex: 1; min-width: 150px" placeholder="(?i)hk|hongkong" :aria-label="t('settings.cgFilter')" />
+              <input v-model="g.excludeFilter" class="input mono" style="flex: 1; min-width: 130px" :placeholder="t('settings.cgExcludeFilter')" :aria-label="t('settings.cgExcludeFilter')" />
+              <input v-model.number="g.intervalSec" type="number" min="0" max="86400" style="width: 84px" :aria-label="t('settings.cgInterval')" :disabled="g.type === 'select'" />
+              <input v-if="g.type === 'url-test'" v-model.number="g.tolerance" type="number" min="0" max="1000" style="width: 76px" :aria-label="t('settings.cgTolerance')" />
+              <select v-if="g.type === 'load-balance'" v-model="g.strategy" class="input" style="width: 150px" :aria-label="t('settings.cgStrategy')">
+                <option value="">{{ t("settings.cgStrategy") }}…</option>
+                <option value="round-robin">round-robin</option>
+                <option value="consistent-hashing">consistent-hashing</option>
+                <option value="sticky-sessions">sticky-sessions</option>
+              </select>
+              <input v-if="g.type !== 'select'" v-model="g.url" class="input mono" style="width: 170px" :placeholder="t('settings.cgUrl')" :aria-label="t('settings.cgUrl')" />
+              <input v-if="g.type === 'select'" v-model="g.excludeType" class="input mono" style="width: 120px" placeholder="Shadowsocks|Http" :aria-label="t('settings.cgExcludeType')" />
+              <label class="checkbox" v-if="g.type === 'select'" :title="t('settings.cgIncludeDirect')">
+                <input v-model="g.includeDirect" type="checkbox" />
+                <span class="box" />
+                <span>{{ t("settings.cgIncludeDirect") }}</span>
+              </label>
+              <label class="checkbox" :title="t('settings.cgHidden')">
+                <input v-model="g.hidden" type="checkbox" />
+                <span class="box" />
+                <span>{{ t("settings.cgHidden") }}</span>
+              </label>
+              <label class="checkbox" :title="t('settings.cgEnabled')">
+                <input v-model="g.enabled" type="checkbox" />
+                <span class="box" />
+                <span>{{ t("settings.cgEnabled") }}</span>
+              </label>
+              <button class="btn-icon" :aria-label="t('common.delete')" :title="t('common.delete')" @click="removeCustomGroup(i)">
+                <IconTrash :size="13" />
+              </button>
+            </div>
+            <button class="btn sm" style="margin-top: 6px" @click="addCustomGroup()">
+              <IconPlus :size="13" />
+              {{ t("settings.cgAdd") }}
             </button>
           </div>
 
