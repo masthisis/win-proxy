@@ -272,6 +272,7 @@ func (g *ConfigGen) generateNodes(s settings.Settings, active profile.Summary, h
 	// node (+ DIRECT); the user-facing selectors are scoped to the active
 	// provider via `use` (issue #42: other subscriptions stay testable but
 	// never leak into routing).
+	var customUse []any
 	groups := []any{
 		newOMap().
 			Set("name", nr.GroupSpeedTest).
@@ -287,6 +288,7 @@ func (g *ConfigGen) generateNodes(s settings.Settings, active profile.Summary, h
 				use = append(use, providerName(p.ID))
 			}
 		}
+		customUse = use
 		// Chain entries (#107) join both routing groups explicitly —
 		// they are static proxies and `use` only pulls provider nodes.
 		selectorProxies := []any{"DIRECT"}
@@ -327,6 +329,12 @@ func (g *ConfigGen) generateNodes(s settings.Settings, active profile.Summary, h
 				Set("lazy", true),
 		)
 	}
+	// Custom proxy-groups (#198): user-defined select/url-test/fallback/
+	// load-balance groups generated after the built-ins — scoped like them
+	// (active-provider members when a nodes profile is live, include-all
+	// otherwise) so a custom group never leaks another subscription into
+	// routing; rows colliding with a generated chain entry are skipped.
+	groups = append(groups, customGroupNodes(s, hasActive && active.Kind == profile.KindNodes, customUse, chainEntries)...)
 	root.Set("proxy-groups", groups)
 
 	// Rules: LAN direct block, then the user's routing overrides (#50)
@@ -425,6 +433,15 @@ func (g *ConfigGen) generateClash(s settings.Settings, active profile.Summary) (
 		Set("name", nr.GroupSpeedTest).
 		Set("type", "select").
 		Set("include-all", true))}, groups...)
+	// Custom proxy-groups (#198): NeuroRift-managed groups join the user's
+	// own list with include-all semantics (the active document owns its
+	// routing; app providers ride along for #42 testability). Chain-entry
+	// collisions are guarded the same way as in the nodes path.
+	if _, clashEntries := chainProxies(s, clashChainSource(rootMap, g)); len(s.CustomGroups) > 0 {
+		for _, gm := range customGroupNodes(s, false, nil, clashEntries) {
+			groups = append(groups, yamlNodeFrom(gm))
+		}
+	}
 	setMapKey(rootMap, "proxy-groups", &yaml.Node{
 		Kind:    yaml.SequenceNode,
 		Tag:     "!!seq",
@@ -519,10 +536,10 @@ func (g *ConfigGen) generateClash(s settings.Settings, active profile.Summary) (
 // carry a YAML merge document applied on TOP of the generated/spliced
 // config at every generation. Semantics:
 //
-//	prepend-rules / append-rules               -> rules
-//	prepend-proxies / append-proxies           -> proxies
-//	prepend-proxy-groups / append-proxy-groups -> proxy-groups
-//	<any other key>                            -> top-level override (set)
+//      prepend-rules / append-rules               -> rules
+//      prepend-proxies / append-proxies           -> proxies
+//      prepend-proxy-groups / append-proxy-groups -> proxy-groups
+//      <any other key>                            -> top-level override (set)
 //
 // The document is data-only (no script execution): no interpreter, no
 // attack surface, deterministic output. Generation FAILS on a malformed
@@ -1360,6 +1377,78 @@ func applyAutoFilters(auto *yamlx.OMap, s settings.Settings) {
 	if s.Routing.AutoExcludeFilter != "" {
 		auto.Set("exclude-filter", s.Routing.AutoExcludeFilter)
 	}
+}
+
+// customGroupNodes renders the user's custom proxy-groups (#198) after the
+// built-ins. Membership follows the built-in routing groups' scoping (CFW
+// semantics, #42): with a live nodes profile, members come from the active
+// provider (+ union providers) and the chain entries; otherwise include-all.
+// Filters always pass through. Rows whose name collides with a generated
+// chain entry are skipped — the settings sanitizer already blocks the
+// built-ins and core policy names, but chain names are derived at runtime.
+func customGroupNodes(s settings.Settings, providerScoped bool, use []any, chainEntries []string) []any {
+	if len(s.CustomGroups) == 0 {
+		return nil
+	}
+	chain := map[string]bool{}
+	for _, c := range chainEntries {
+		chain[c] = true
+	}
+	out := make([]any, 0, len(s.CustomGroups))
+	for _, cg := range s.CustomGroups {
+		if !cg.Enabled || cg.Name == "" || chain[cg.Name] {
+			continue
+		}
+		gm := newOMap().
+			Set("name", cg.Name).
+			Set("type", cg.Type)
+		// Explicit members: chain entries when provider-scoped (static
+		// proxies are invisible to `use`), plus DIRECT for select groups —
+		// kept ahead so it is the initial selection, matching Node Select.
+		var members []any
+		if providerScoped && len(chainEntries) > 0 {
+			members = chainEntriesAsAny(chainEntries)
+		}
+		if cg.IncludeDirect && cg.Type == "select" {
+			members = append([]any{"DIRECT"}, members...)
+		}
+		if len(members) > 0 {
+			gm.Set("proxies", members)
+		}
+		if providerScoped {
+			gm.Set("use", use)
+		} else {
+			gm.Set("include-all", true)
+		}
+		if cg.Filter != "" {
+			gm.Set("filter", cg.Filter)
+		}
+		if cg.ExcludeFilter != "" {
+			gm.Set("exclude-filter", cg.ExcludeFilter)
+		}
+		if cg.ExcludeType != "" {
+			gm.Set("exclude-type", cg.ExcludeType)
+		}
+		if cg.Type != "select" {
+			if cg.URL != "" {
+				gm.Set("url", cg.URL)
+			}
+			if cg.IntervalSec > 0 {
+				gm.Set("interval", cg.IntervalSec)
+			}
+			if cg.Type == "url-test" && cg.Tolerance > 0 {
+				gm.Set("tolerance", cg.Tolerance)
+			}
+			if cg.Type == "load-balance" && cg.Strategy != "" {
+				gm.Set("strategy", cg.Strategy)
+			}
+		}
+		if cg.Hidden {
+			gm.Set("hidden", true)
+		}
+		out = append(out, gm)
+	}
+	return out
 }
 
 // ruleProvidersOMap renders the rule-providers block (#115); nil = none.

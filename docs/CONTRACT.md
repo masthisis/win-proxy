@@ -329,6 +329,15 @@ routing: {bypass: ["cn"|"ir"|"ru", ...]} — country-bypass presets (#131,
           bypass). cn → geosite "cn"; ir → "category-ir"; ru →
           "category-ru" (verified against v2fly domain-list-community).
           Legacy flat bypassCN (#96) migrates to ["cn"] on load.
+customGroups: [{name, type: "select"|"url-test"|"fallback"|"load-balance",
+          filter, excludeFilter, excludeType, url, intervalSec, tolerance,
+          strategy, includeDirect, hidden, enabled}] — user-defined
+          proxy-groups (#198) generated after the built-in trio, scoped like
+          them (active-provider members on nodes profiles, include-all
+          otherwise); every group is a valid routing target. Reserved or
+          duplicate names, unknown types/strategies and non-compiling
+          regexes are dropped at validation; relay is gone from the core
+          and smart groups are Alpha-only.
 geo: {mirror: ""|"jsdelivr"|"fastly"|"ghproxy"|"direct"} — geox-url
           mirror preset + manual refresh action (#106)
 ui: {theme: "dark"|"light"|"system" (default dark), layout: "compact"|"desktop"
