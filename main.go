@@ -525,78 +525,17 @@ func installBridges(app *application.App) {
 	quitFn = func() { app.Quit() }
 }
 
-// buildTray creates the system tray icon with its menu.
+// buildTray creates the system tray icon and wires the dynamic tray menu.
+// The menu itself lives in tray.go (issue #201): TUN toggle, per-group node
+// switching and profile switching, rebuilt from live state on every change.
 func buildTray(app *application.App, c *Container, window *application.WebviewWindow) {
 	tray := app.SystemTray.New()
 	tray.SetIcon(trayIcon)
 	tray.SetTooltip(nr.AppName)
 
-	menu := app.NewMenu()
-	menu.Add("Show NeuroRift").OnClick(func(*application.Context) {
-		window.Show()
-		window.Focus()
-	})
+	tm := &trayMenu{app: app, tray: tray, window: window, c: c}
+	tm.rebuild()
 
-	menu.AddSeparator()
-	// OS proxy mode (#15): three mutually exclusive states; the radios
-	// re-sync whenever the backend emits proxy:mode (UI and tray stay
-	// consistent no matter who flipped the switch).
-	proxyMenu := menu.AddSubmenu("Proxy")
-	proxyOff := proxyMenu.AddRadio("Off", true)
-	proxySys := proxyMenu.AddRadio("System Proxy", false)
-	proxyPAC := proxyMenu.AddRadio("PAC", false)
-	setProxyMode := func(mode string) func(*application.Context) {
-		return func(*application.Context) {
-			// EventProxyMode is emitted on the bus and forwarded to the
-			// webview; the tray radios re-sync via the subscription below.
-			_ = (&SysService{c: c}).SetProxyMode(mode)
-		}
-	}
-	proxyOff.OnClick(setProxyMode("off"))
-	proxySys.OnClick(setProxyMode("system"))
-	proxyPAC.OnClick(setProxyMode("pac"))
-	c.Bus.Subscribe(context.Background(), nr.EventProxyMode, func(_ string, payload any) {
-		ps, ok := payload.(ProxyModeState)
-		if !ok {
-			return
-		}
-		proxyOff.SetChecked(ps.Mode == "off" || ps.Mode == "")
-		proxySys.SetChecked(ps.Mode == "system")
-		proxyPAC.SetChecked(ps.Mode == "pac")
-	})
-	// The startup PAC restore (#15) emits proxy:mode before the tray
-	// exists — sync the radios from settings once here.
-	switch c.Settings.Get().ProxyMode {
-	case "pac":
-		proxyPAC.SetChecked(true)
-		proxyOff.SetChecked(false)
-	case "system":
-		proxySys.SetChecked(true)
-		proxyOff.SetChecked(false)
-	}
-
-	modeMenu := menu.AddSubmenu("Mode")
-	ruleItem := modeMenu.AddRadio("Rule", true)
-	globalItem := modeMenu.AddRadio("Global", false)
-	directItem := modeMenu.AddRadio("Direct", false)
-	setMode := func(mode string) func(*application.Context) {
-		return func(*application.Context) {
-			if err := (&ProxyService{c: c}).SetMode(mode); err == nil {
-				app.Event.Emit("tray:mode", mode)
-			}
-		}
-	}
-	ruleItem.OnClick(setMode("rule"))
-	globalItem.OnClick(setMode("global"))
-	directItem.OnClick(setMode("direct"))
-
-	menu.AddSeparator()
-	quitItem := menu.Add("Quit")
-	quitItem.OnClick(func(*application.Context) {
-		app.Quit()
-	})
-
-	tray.SetMenu(menu)
 	tray.OnClick(func() {
 		if window.IsVisible() {
 			window.Hide()
@@ -606,9 +545,14 @@ func buildTray(app *application.App, c *Container, window *application.WebviewWi
 		}
 	})
 
-	// Reflect engine state on the tray icon.
+	// Reflect engine state on the tray icon, and rebuild the menu whenever
+	// anything it displays changed: core status (groups exist only while
+	// the core runs), proxy mode (off/system/pac), settings (TUN checkmark,
+	// language, mode persistence), config reloads (groups:refresh) and
+	// profile changes (profiles:changed). One debounced code path keeps the
+	// tray and the cockpit consistent no matter who flipped the switch.
 	//
-	// ISSUE #32: this subscription MUST NOT use c.ctx — buildTray runs
+	// ISSUE #32: these subscriptions MUST NOT use c.ctx — buildTray runs
 	// before app.Run(), while c.ctx is only assigned inside
 	// lifecycle.ServiceStartup. The nil ctx used to spawn a goroutine
 	// calling Done() on a nil interface, killing the whole process
@@ -624,5 +568,13 @@ func buildTray(app *application.App, c *Container, window *application.WebviewWi
 				tray.SetIcon(trayIconOff)
 			}
 		}
+		tm.scheduleRebuild()
 	})
+	syncTray := func(_ string, _ any) { tm.scheduleRebuild() }
+	for _, topic := range []string{
+		nr.EventProxyMode, nr.EventSettingsChanged,
+		nr.EventGroupsRefresh, nr.EventProfilesList,
+	} {
+		c.Bus.Subscribe(context.Background(), topic, syncTray)
+	}
 }
