@@ -7,7 +7,10 @@ the standard workflow: issue → branch → PR → CI → squash-merge, followed
 release train (version bump, changelog, tag). This file is kept in sync
 whenever issues close.
 
-Released: v3.2.0 (2026-12-23) — custom proxy-groups (#198, PR
+Released: v3.3.0 (2026-12-24) — full tray control (#201, PR #202):
+TUN checkbox (hotkey path), per-group node switching and profile switching
+straight from the tray, menu rebuilt from live state with core-API-backed
+radio sync. v3.2.0 (2026-12-23) — custom proxy-groups (#198, PR
 #199): user-defined select/url-test/fallback/load-balance groups with node
 filters and health-check tuning, generated into every config and usable as
 routing targets; schema verified against the bundled core v1.19.35 (relay
@@ -36,6 +39,23 @@ database manager (#106). v1.13.0 (2026-11-24)
 — v2rayNG settings parity (#96) + custom subscription headers (#75);
 v1.12.0 WireGuard import; v1.11.0 (2026-11-22) PAC mode; v1.10.0 TUN service
 complete (#14 done); v1.9.0 TUN service foundation; v1.8.0 sing-box import.
+
+### 0-novies. #201 — tray parity: TUN toggle, per-group node switching, profile switching
+
+> **LANDED — ships in v3.3.0 (PR #202).** The tray menu now matches Clash
+> Verge Rev / FlClash / v2rayN: TUN checkbox (exact hotkey path —
+> `Tun.Enable` flip + `Settings.Replace`), Profiles submenu (radio per
+> profile, checked = active, click switches), Groups submenu (one submenu
+> per visible group from the live core API, radio per node, checked =
+> current, click → `SelectProxy`); omitted entirely while the core is
+> down. Everything rebuilds from live state on a 300 ms debounced path
+> (`core:status`/`proxy:mode`/`settings:changed`/`groups:refresh`/
+> `profiles:changed`) — one code path, no checkmark drift; mode radios now
+> also sync from the core (previously tray-only-settable). Data gathering
+> (GetGroups/GetMode HTTP) stays off the UI thread; `SetMenu` marshals
+> internally (wails v3.1.0 `InvokeSync`). Labels follow
+> `settings.Language` (en/fa, fa wording matches i18n.ts). Pure
+> projections live in `internal/tray` (unit-tested on every platform).
 
 ### 0-octies. #198 — custom proxy-groups (select/url-test/fallback/load-balance)
 

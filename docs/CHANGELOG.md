@@ -1,5 +1,27 @@
 # Changelog
 
+## v3.3.0 — the tray does everything
+
+### Added: full tray control (Clash Verge Rev / FlClash / v2rayN parity, #201, PR #202)
+
+- The system tray now has the controls a proxy user reaches for every day,
+  without opening the window:
+  - **TUN mode checkbox** — flips TUN through the same path as the
+    ctrl+alt+t hotkey; the checkmark always reflects the real state.
+  - **Profiles submenu** — every profile as a radio entry, the active one
+    checked; click to switch subscriptions on the fly.
+  - **Groups submenu** — one submenu per visible proxy group from the live
+    core, radio per node with the group's current node checked; click to
+    switch nodes instantly. Hidden while the core is down — stale node
+    lists never appear.
+- The whole menu rebuilds from live state (debounced, off the UI thread)
+  whenever anything changes — core status, proxy mode, settings, config
+  reloads, profile updates — so the tray and the cockpit can never drift
+  apart. The Proxy/Mode radios also sync from the core now (previously
+  they only updated when the tray itself changed the mode).
+- Tray labels follow the cockpit language (English/Persian); Persian wording
+  matches the in-app translations.
+
 ## v3.2.0 — your own proxy groups
 
 ### Added: custom proxy-groups (#198, PR #199)
