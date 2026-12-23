@@ -1,5 +1,27 @@
 # Changelog
 
+## v3.2.0 — your own proxy groups
+
+### Added: custom proxy-groups (#198, PR #199)
+
+- Settings → Routing now has **Custom groups**: define your own select,
+  url-test, fallback and load-balance groups with node include/exclude
+  filters, a per-group health-check URL and interval, url-test tolerance
+  and load-balance strategy (round-robin / consistent-hashing /
+  sticky-sessions).
+- Every custom group is a first-class group in the Proxies view and can be
+  picked as a routing target everywhere — routing overrides, rule-set
+  targets, rule scripts and country routing all list it automatically.
+- Membership follows the built-in groups' scoping: with a subscription
+  active, members come from that subscription (plus union subscriptions
+  and chains); otherwise every node. A custom group never drags another
+  subscription into your routing.
+- A broken row cannot break the core: reserved or duplicate names, unknown
+  types or strategies, regexes that don't compile and malformed
+  exclude-type values are dropped at save. relay was removed from mihomo
+  and smart groups are Alpha-only, so neither is offered.
+- Schema verified against the bundled mihomo v1.19.35 sources.
+
 ## v3.1.3 — the pipeline verifies what it ships, startup stops fighting itself
 
 ### Fixed: the release pipeline now verifies what it ships (#191)

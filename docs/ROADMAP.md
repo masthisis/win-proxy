@@ -7,7 +7,11 @@ the standard workflow: issue → branch → PR → CI → squash-merge, followed
 release train (version bump, changelog, tag). This file is kept in sync
 whenever issues close.
 
-Released: v3.0.0 (2026-12-17) — the stability release, built directly on the
+Released: v3.2.0 (2026-12-23) — custom proxy-groups (#198, PR
+#199): user-defined select/url-test/fallback/load-balance groups with node
+filters and health-check tuning, generated into every config and usable as
+routing targets; schema verified against the bundled core v1.19.35 (relay
+removed, smart Alpha-only). v3.0.0 (2026-12-17) — the stability release, built directly on the
 owner's standing orders ("start in ANY SITUATION", "no other app may block
 it", "when I close it, nothing stays behind"): the startup health wait
 survives transient core crashes through the supervised-restart window instead
@@ -32,6 +36,27 @@ database manager (#106). v1.13.0 (2026-11-24)
 — v2rayNG settings parity (#96) + custom subscription headers (#75);
 v1.12.0 WireGuard import; v1.11.0 (2026-11-22) PAC mode; v1.10.0 TUN service
 complete (#14 done); v1.9.0 TUN service foundation; v1.8.0 sing-box import.
+
+### 0-octies. #198 — custom proxy-groups (select/url-test/fallback/load-balance)
+
+> **LANDED — ships in v3.2.0 (PR #199).** Settings → Routing gains custom
+> proxy-groups: user-defined groups generated into every config beyond the
+> built-in trio, with mihomo `filter`/`exclude-filter`/`exclude-type` node
+> filters, per-group health-check URL + interval, url-test `tolerance` and
+> load-balance `strategy` (round-robin / consistent-hashing /
+> sticky-sessions). Membership is scoped like the built-ins (CFW semantics,
+> #42): active provider (+ union providers + chain entries) on nodes
+> profiles, include-all on clash documents; groups join clash documents'
+> own lists. Sanitizer drops reserved/duplicate names, unknown
+> types/strategies, non-compiling regexes and malformed exclude-type
+> tokens — generation can never break from a settings edit; rows colliding
+> with generated chain entries are skipped at generation. Verified against
+> the bundled core (v1.19.35 `adapter/outboundgroup`): four stable types
+> only — relay was removed from the core ("please using dialer-proxy
+> instead"), smart groups are Alpha-only. Groups ride
+> `NeedsConfigReload`; UI rows are type-conditional (en+fa); every group
+> auto-appears as a routing target because target pickers read live groups
+> from the core API.
 
 ### 0-septies. #132 — one-file portable backup & restore (Throne parity)
 
