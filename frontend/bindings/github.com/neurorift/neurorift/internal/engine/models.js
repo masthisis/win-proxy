@@ -155,7 +155,10 @@ export class ConnectionsSnapshot {
 }
 
 /**
- * Rule is one routing rule from GET /rules.
+ * Rule is one routing rule from GET /rules (issue #204). The shape mirrors
+ * the bundled core's hub/route/rules.go at v1.19.35; Extra is present only
+ * for RuleWrapper-wrapped rules, so every Extra access in the UI must treat
+ * it as optional.
  */
 export class Rule {
     /**
@@ -163,6 +166,13 @@ export class Rule {
      * @param {Partial<Rule>} [$$source = {}] - The source object to create the Rule.
      */
     constructor($$source = {}) {
+        if (!("index" in $$source)) {
+            /**
+             * @member
+             * @type {number}
+             */
+            this["index"] = 0;
+        }
         if (!("type" in $$source)) {
             /**
              * @member
@@ -184,6 +194,21 @@ export class Rule {
              */
             this["proxy"] = "";
         }
+        if (!("size" in $$source)) {
+            /**
+             * GEOIP/GEOSITE record size, else -1
+             * @member
+             * @type {number}
+             */
+            this["size"] = 0;
+        }
+        if (/** @type {any} */(false)) {
+            /**
+             * @member
+             * @type {RuleExtra | null | undefined}
+             */
+            this["extra"] = undefined;
+        }
 
         Object.assign(this, $$source);
     }
@@ -194,8 +219,72 @@ export class Rule {
      * @returns {Rule}
      */
     static createFrom($$source = {}) {
+        const $$createField5_0 = $$createType3;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        if ("extra" in $$parsedSource) {
+            $$parsedSource["extra"] = $$createField5_0($$parsedSource["extra"]);
+        }
         return new Rule(/** @type {Partial<Rule>} */($$parsedSource));
+    }
+}
+
+/**
+ * RuleExtra carries the hit counters the core tracks for wrapped rules
+ * (omitted entirely when the rule has no wrapper).
+ */
+export class RuleExtra {
+    /**
+     * Creates a new RuleExtra instance.
+     * @param {Partial<RuleExtra>} [$$source = {}] - The source object to create the RuleExtra.
+     */
+    constructor($$source = {}) {
+        if (!("disabled" in $$source)) {
+            /**
+             * @member
+             * @type {boolean}
+             */
+            this["disabled"] = false;
+        }
+        if (!("hitCount" in $$source)) {
+            /**
+             * @member
+             * @type {number}
+             */
+            this["hitCount"] = 0;
+        }
+        if (!("hitAt" in $$source)) {
+            /**
+             * @member
+             * @type {string}
+             */
+            this["hitAt"] = "0001-01-01T00:00:00.000Z";
+        }
+        if (!("missCount" in $$source)) {
+            /**
+             * @member
+             * @type {number}
+             */
+            this["missCount"] = 0;
+        }
+        if (!("missAt" in $$source)) {
+            /**
+             * @member
+             * @type {string}
+             */
+            this["missAt"] = "0001-01-01T00:00:00.000Z";
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new RuleExtra instance from a string or object.
+     * @param {any} [$$source = {}]
+     * @returns {RuleExtra}
+     */
+    static createFrom($$source = {}) {
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        return new RuleExtra(/** @type {Partial<RuleExtra>} */($$parsedSource));
     }
 }
 
@@ -279,3 +368,5 @@ export class Status {
 // Private type creation functions
 const $$createType0 = ConnItem.createFrom;
 const $$createType1 = $Create.Array($$createType0);
+const $$createType2 = RuleExtra.createFrom;
+const $$createType3 = $Create.Nullable($$createType2);

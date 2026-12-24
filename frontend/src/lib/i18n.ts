@@ -47,6 +47,7 @@ const en: Record<string, string> = {
   "nav.profiles": "Profiles",
   "nav.test": "Test Center",
   "nav.connections": "Connections",
+  "nav.rules": "Rules",
   "nav.logs": "Logs",
   "nav.settings": "Settings",
   "nav.about": "About",
@@ -71,6 +72,7 @@ const en: Record<string, string> = {
   "dash.activeProfile": "Active profile",
   "traffic.views": "Traffic views",
   "traffic.connections": "Connections",
+  "traffic.rules": "Rules",
   "traffic.liveLogs": "Live logs",
   "traffic.closeAll": "Close all",
 
@@ -254,6 +256,24 @@ const en: Record<string, string> = {
   "conn.count": "{n} active",
   "conn.emptyTitle": "No active connections",
   "conn.emptyBody": "Connections routed through the core will appear here in real time.",
+
+  // ---- rules ----
+  "rules.count": "{n} rules",
+  "rules.hits": "{n} hits",
+  "rules.disabled": "{n} disabled",
+  "rules.stale": "core unreachable",
+  "rules.searchPlaceholder": "Filter type, payload, target…",
+  "rules.sortHits": "Sort by hits",
+  "rules.refresh": "Refresh",
+  "rules.colIndex": "#",
+  "rules.colType": "Type",
+  "rules.colPayload": "Payload",
+  "rules.colTarget": "Target",
+  "rules.colHits": "Hits",
+  "rules.colLastHit": "Last hit",
+  "rules.emptyTitle": "No rules loaded",
+  "rules.emptyBody": "The core's routing rules appear here while the engine runs.",
+  "rules.emptyFailed": "The core is not reachable right now — the last snapshot was flagged stale.",
 
   // ---- logs ----
   "logs.tabCore": "Core",
@@ -734,6 +754,7 @@ const fa: Record<string, string> = {
   "nav.profiles": "پروفایل‌ها",
   "nav.test": "مرکز آزمون",
   "nav.connections": "اتصال‌ها",
+  "nav.rules": "قواعد",
   "nav.logs": "گزارش‌ها",
   "nav.settings": "تنظیمات",
   "nav.about": "درباره",
@@ -758,6 +779,7 @@ const fa: Record<string, string> = {
   "dash.activeProfile": "پروفایل فعال",
   "traffic.views": "نماهای ترافیک",
   "traffic.connections": "اتصال‌ها",
+  "traffic.rules": "قواعد",
   "traffic.liveLogs": "گزارش زنده",
   "traffic.closeAll": "بستن همه",
 
@@ -941,6 +963,24 @@ const fa: Record<string, string> = {
   "conn.count": "{n} فعال",
   "conn.emptyTitle": "اتصال فعالی نیست",
   "conn.emptyBody": "اتصال‌هایی که از هسته عبور می‌کنند به‌صورت زنده اینجا نمایش داده می‌شوند.",
+
+  // ---- rules ----
+  "rules.count": "{n} قاعده",
+  "rules.hits": "{n} برخورد",
+  "rules.disabled": "{n} غیرفعال",
+  "rules.stale": "هسته در دسترس نیست",
+  "rules.searchPlaceholder": "پالایش نوع، مقدار، مقصد…",
+  "rules.sortHits": "مرتب‌سازی بر اساس برخورد",
+  "rules.refresh": "بازخوانی",
+  "rules.colIndex": "#",
+  "rules.colType": "نوع",
+  "rules.colPayload": "مقدار",
+  "rules.colTarget": "مقصد",
+  "rules.colHits": "برخوردها",
+  "rules.colLastHit": "آخرین برخورد",
+  "rules.emptyTitle": "هیچ قاعده‌ای بارگذاری نشده",
+  "rules.emptyBody": "قواعد مسیریابی هسته هنگام کار موتور اینجا نمایش داده می‌شوند.",
+  "rules.emptyFailed": "هسته در دسترس نیست — آخرین نمای ثبت‌شده علامت‌گذاری شده است.",
 
   // ---- logs ----
   "logs.tabCore": "هسته",

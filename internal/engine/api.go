@@ -111,11 +111,27 @@ type connectionsEnvelope struct {
 	Connections   []Connection `json:"connections"`
 }
 
-// Rule is one routing rule from GET /rules.
+// Rule is one routing rule from GET /rules (issue #204). The shape mirrors
+// the bundled core's hub/route/rules.go at v1.19.35; Extra is present only
+// for RuleWrapper-wrapped rules, so every Extra access in the UI must treat
+// it as optional.
 type Rule struct {
-	Type    string `json:"type"`
-	Payload string `json:"payload"`
-	Proxy   string `json:"proxy"`
+	Index   int        `json:"index"`
+	Type    string     `json:"type"`
+	Payload string     `json:"payload"`
+	Proxy   string     `json:"proxy"`
+	Size    int        `json:"size"` // GEOIP/GEOSITE record size, else -1
+	Extra   *RuleExtra `json:"extra,omitempty"`
+}
+
+// RuleExtra carries the hit counters the core tracks for wrapped rules
+// (omitted entirely when the rule has no wrapper).
+type RuleExtra struct {
+	Disabled  bool      `json:"disabled"`
+	HitCount  uint64    `json:"hitCount"`
+	HitAt     time.Time `json:"hitAt"`
+	MissCount uint64    `json:"missCount"`
+	MissAt    time.Time `json:"missAt"`
 }
 
 // ProviderInfo describes a proxy provider from GET /providers/proxies.

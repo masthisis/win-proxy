@@ -45,7 +45,7 @@ interface WailsEventLike {
   data: unknown;
 }
 
-export type ViewId = "dashboard" | "profiles" | "test" | "connections" | "logs" | "traffic" | "settings" | "about";
+export type ViewId = "dashboard" | "profiles" | "test" | "connections" | "logs" | "rules" | "traffic" | "settings" | "about";
 
 const TRAFFIC_SAMPLES = 60;
 const LOG_CAP = 500;
@@ -352,7 +352,10 @@ export async function setLayout(layout: LayoutMode): Promise<void> {
       /* runtime not ready — the Go guard still applies on next resize */
     }
   }
-  if (layout === "compact" && (store.currentView === "connections" || store.currentView === "logs")) {
+  if (
+    layout === "compact" &&
+    (store.currentView === "connections" || store.currentView === "logs" || store.currentView === "rules")
+  ) {
     store.currentView = "traffic";
   }
 }

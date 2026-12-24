@@ -74,6 +74,15 @@ export const IconLogs = icon("IconLogs", () => [
   p("M9.5 17h6"),
 ]);
 
+export const IconRules = icon("IconRules", () => [
+  p("M9 6h12"),
+  p("M9 12h12"),
+  p("M9 18h12"),
+  p("M4 6h.01"),
+  p("M4 12h.01"),
+  p("M4 18h.01"),
+]);
+
 export const IconSettings = icon("IconSettings", () => [
   c(12, 12, 3),
   p(
