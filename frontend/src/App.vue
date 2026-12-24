@@ -24,6 +24,7 @@ import Dashboard from "./views/Dashboard.vue";
 import Profiles from "./views/Profiles.vue";
 import Test from "./views/Test.vue";
 import Connections from "./views/Connections.vue";
+import Rules from "./views/Rules.vue";
 import Logs from "./views/Logs.vue";
 import TrafficView from "./views/TrafficView.vue";
 import Settings from "./views/Settings.vue";
@@ -34,6 +35,7 @@ import {
   IconTest,
   IconConnections,
   IconLogs,
+  IconRules,
   IconSettings,
   IconAbout,
 } from "./components/Icons";
@@ -43,6 +45,7 @@ const views: Record<ViewId, Component> = {
   profiles: Profiles,
   test: Test,
   connections: Connections,
+  rules: Rules,
   logs: Logs,
   traffic: TrafficView,
   settings: Settings,
@@ -54,6 +57,7 @@ const desktopNav: { id: ViewId; icon: Component; key: string }[] = [
   { id: "profiles", icon: IconProfiles, key: "nav.profiles" },
   { id: "test", icon: IconTest, key: "nav.test" },
   { id: "connections", icon: IconConnections, key: "nav.connections" },
+  { id: "rules", icon: IconRules, key: "nav.rules" },
   { id: "logs", icon: IconLogs, key: "nav.logs" },
   { id: "settings", icon: IconSettings, key: "nav.settings" },
   { id: "about", icon: IconAbout, key: "nav.about" },
@@ -71,7 +75,10 @@ const layout = computed(() => (store.settings?.ui?.layout ?? "compact") as "comp
 
 /** Views unreachable from the compact tab bar fall back to their host tab. */
 watch(layout, (mode) => {
-  if (mode === "compact" && (store.currentView === "connections" || store.currentView === "logs")) {
+  if (
+    mode === "compact" &&
+    (store.currentView === "connections" || store.currentView === "logs" || store.currentView === "rules")
+  ) {
     store.currentView = "traffic";
   }
   if (mode === "compact" && store.currentView === "about") {

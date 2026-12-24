@@ -6,5 +6,6 @@ export {
     ConnItem,
     ConnectionsSnapshot,
     Rule,
+    RuleExtra,
     Status
 } from "./models.js";
