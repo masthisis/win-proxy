@@ -1,5 +1,39 @@
 # Changelog
 
+## v3.4.0 — the rules, live
+
+### Added: live rules view with hit counters (#204, PR #205)
+
+- A **Rules** view joins the desktop nav (and the compact Traffic tab gains a
+  third Rules segment): the ordered list of routing rules the core actually
+  loaded, straight from `GET /rules` — the last standard diagnostic surface
+  the competitors (Clash Verge Rev / FlClash / v2rayN) had and NeuroRift
+  lacked.
+- Every row shows `# / type / payload / target / hits / last hit`. Hit
+  counters come from the core's RuleWrapper tracking (shape verified against
+  the bundled core v1.19.35 source): rules the core does not track render as
+  "—", never 0 — "absent" and "no hits" stay distinguishable.
+- Search filters across type, payload and target; an optional sort-by-hits
+  surfaces the hottest rules; the summary strip shows rule count, total hits
+  and disabled count; rows dim when a rule reports disabled.
+- Refreshes every 5 s, pausing while the window is hidden (same discipline
+  as the sampling pause); when the core drops, the last snapshot stays on
+  screen flagged "core unreachable" instead of flashing empty.
+- English + Persian for every new string; the bindings model extends
+  additively (`index` / `size` / `extra` on Rule) — nothing else changed
+  shape, and a decode test pins the v1.19.35 payload (wrapped counters
+  round-trip, unwrapped rules keep `extra` nil, legacy payloads decode).
+
+### Changed: Wails v3.1.0 → v3.2.0 (PR #206)
+
+- Standing toolchain refresh. Framework fixes that reach this app: systray
+  menus refresh on `Menu.Update` (the v3.3.0 rebuild-from-live-state tray
+  benefits), the single-instance lock releases at the start of shutdown,
+  shutdown hooks run when the last window closes, context menus open below
+  the cursor, window centering no longer steals focus, and two 32-bit
+  Windows startup panics are fixed. Bindings regenerated with the v3.2.0
+  CLI — byte-identical output, zero frontend churn.
+
 ## v3.3.0 — the tray does everything
 
 ### Added: full tray control (Clash Verge Rev / FlClash / v2rayN parity, #201, PR #202)

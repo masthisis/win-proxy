@@ -7,7 +7,12 @@ the standard workflow: issue → branch → PR → CI → squash-merge, followed
 release train (version bump, changelog, tag). This file is kept in sync
 whenever issues close.
 
-Released: v3.3.0 (2026-12-24) — full tray control (#201, PR #202):
+Released: v3.4.0 (2026-12-24) — the rules, live: a Rules view (#204, PR
+#205) joins the desktop nav and the compact Traffic tab — the ordered live
+rule list from `GET /rules` with hit counters, search, sort-by-hits and
+en/fa labels, closing the last standard diagnostic surface the competitors
+had; ships with the Wails v3.1.0 → v3.2.0 toolchain refresh (PR #206).
+v3.3.0 (2026-12-24) — full tray control (#201, PR #202):
 TUN checkbox (hotkey path), per-group node switching and profile switching
 straight from the tray, menu rebuilt from live state with core-API-backed
 radio sync. v3.2.0 (2026-12-23) — custom proxy-groups (#198, PR
@@ -272,10 +277,22 @@ same subscriptions.
 > done": the whole implementable research backlog went out in **#182**
 > (merged as 530ea98) and the last two bugs in **#195** / **#196**. Every
 > issue and PR on the repository is closed; nothing is left open.
+>
+> **2026-12-24 — standing order continues.** The same sweep model applies to
+> every cycle: research gaps are filed (`research` + `enhancement`), then
+> implemented and shipped under the owner's "resolve all the pending things"
+> order — #204 (rules view) went out in PR #205 the same cycle it was filed.
+> New gaps keep entering the same flow.
 
 Shipped from the research backlog (all closed, links point at the plan that
 was implemented):
 
+- **#204 — live rules view with hit counters**: the ordered rule list from
+  `GET /rules` with search / sort-by-hits / disabled flags; schema verified
+  against the bundled core v1.19.35 source (`Rule.Index/Size/Extra`, absent
+  extras render as "—"). Desktop nav + compact Traffic segment; en/fa.
+  Runtime rule disabling (`PATCH /rules/disable`) documented as a deliberate
+  non-goal on the issue.
 - **#175 — auto-group node filtering**: filter/exclude-filter regexes on the
   generated Auto Select group, regex-validated at save; byte-identical
   output when the fields are empty.
@@ -312,7 +329,10 @@ Closed earlier with their outcomes on the issue:
 - **#76 — pause sampling while the window is hidden**: shipped in #80.
 
 The queue is empty again. New gaps discovered in future cycles get filed as
-`research` + `enhancement` and stay backlog until the owner says implement.
+`research` + `enhancement` and then follow the same sweep flow — implemented
+and shipped under the owner's standing "resolve all the pending things"
+order, so the repository ends every cycle with nothing open.
+
 ## Non-goals
 
 - Converting sing-box groups/route rules (nodes only, per #16 decision).
