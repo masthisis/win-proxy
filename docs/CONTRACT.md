@@ -39,7 +39,7 @@ a bound signature changes.
 | `GetMode()` / `SetMode(mode)` | `string` / – | rule \| global \| direct (live patch) |
 | `Connections()` | `ConnectionsSnapshot` | initial snapshot; live via event |
 | `CloseConnection(id)` / `CloseAllConnections()` | – | |
-| `Rules()` | `Rule[]` | active routing rules |
+| `Rules()` | `Rule[]` | active routing rules (`Rule`: `index`, `type`, `payload`, `proxy`, `size`, optional `extra{disabled,hitCount,hitAt,missCount,missAt}` — mirrors mihomo v1.19.35 `hub/route/rules.go`; `extra` absent = not tracked, #204) |
 
 ### ProfileService (`profileservice`)
 | Method | Returns | Notes |
