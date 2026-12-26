@@ -73,7 +73,6 @@ func (g *ConfigGen) GenerateSafe() (string, error) {
 // `override` block (issue #96) so settings ride config-side.
 func (g *ConfigGen) appProviders(s settings.Settings, activeID string) *yamlx.OMap {
 	providers := newOMap()
-	ov := providerOverride(s)
 	for _, p := range g.Profiles.List() {
 		if p.Kind != profile.KindNodes {
 			continue
@@ -88,12 +87,44 @@ func (g *ConfigGen) appProviders(s settings.Settings, activeID string) *yamlx.OM
 				Set("url", s.Test.URL).
 				Set("interval", 300))
 		}
-		if ov != nil {
+		// Per-provider override: the global node defaults (#96) plus this
+		// profile's name shaping (#213). providerOverride returns a fresh
+		// map on every call, so per-profile additions can never leak from
+		// one provider to the next.
+		ov := nameShapeOverride(p, providerOverride(s))
+		if ov != nil && ov.Len() > 0 {
 			prov.Set("override", ov)
 		}
 		providers.Set(providerName(p.ID), prov)
 	}
 	return providers
+}
+
+// nameShapeOverride adds the per-subscription node-name disambiguation
+// fields (#213) to a provider override block: additional-prefix /
+// additional-suffix (fixed strings) and proxy-name {pattern, target} (regex
+// rename, Go regexp — the pattern was validated at set time). Fields unset
+// on the profile are never emitted, so with no shaping configured the
+// override block is exactly what #96 generated — byte-identical output.
+func nameShapeOverride(p profile.Profile, ov *yamlx.OMap) *yamlx.OMap {
+	if p.NamePrefix == "" && p.NameSuffix == "" && p.NamePattern == "" {
+		return ov // untouched — nil stays nil, #96 output unchanged
+	}
+	if ov == nil {
+		ov = newOMap()
+	}
+	if p.NamePrefix != "" {
+		ov.Set("additional-prefix", p.NamePrefix)
+	}
+	if p.NameSuffix != "" {
+		ov.Set("additional-suffix", p.NameSuffix)
+	}
+	if p.NamePattern != "" {
+		ov.Set("proxy-name", newOMap().
+			Set("pattern", p.NamePattern).
+			Set("target", p.NameTarget))
+	}
+	return ov
 }
 
 // providerOverride renders mihomo's provider override block from the global

@@ -85,6 +85,23 @@ type Profile struct {
 	// rules|proxies|proxy-groups plus top-level overrides, applied to the
 	// final generated config at every generation ("" = no enhancement).
 	Enhance string `json:"enhance,omitempty"`
+	// NamePrefix prepends a fixed string to every node name this
+	// subscription serves (#213), via the mihomo provider override
+	// additional-prefix field. Same-named nodes from different
+	// subscriptions stop colliding in group display, store-selected
+	// persistence and the Test Center. "" = untouched.
+	NamePrefix string `json:"namePrefix,omitempty"`
+	// NameSuffix appends a fixed string to every node name (#213,
+	// additional-suffix). "" = untouched.
+	NameSuffix string `json:"nameSuffix,omitempty"`
+	// NamePattern is the regex pattern of the provider proxy-name rename
+	// (#213): names matching it are rewritten to NameTarget (Go regexp
+	// semantics — validated at set time, the core would reject an
+	// un-compilable pattern). "" = no rename.
+	NamePattern string `json:"namePattern,omitempty"`
+	// NameTarget is the replacement template for NamePattern matches
+	// (#213). Only meaningful together with NamePattern.
+	NameTarget string `json:"nameTarget,omitempty"`
 }
 
 // Summary is the API-facing projection of a Profile.

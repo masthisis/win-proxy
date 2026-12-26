@@ -243,6 +243,46 @@ async function setUserAgent(p: ProfileSummary, ua: string): Promise<void> {
   }
 }
 
+// ---- node-name shaping (#213) ----
+// One handler for all four fields: sends the whole shape, keeps the card in
+// sync from the returned summary. A non-compiling rename pattern is
+// rejected by the backend and surfaces as a toast.
+const shapeBusyId = ref<string | null>(null);
+
+function shapeDraft(p: ProfileSummary) {
+  return {
+    prefix: p.namePrefix ?? "",
+    suffix: p.nameSuffix ?? "",
+    pattern: p.namePattern ?? "",
+    target: p.nameTarget ?? "",
+  };
+}
+
+async function setNameShape(p: ProfileSummary, patch: Partial<{ prefix: string; suffix: string; pattern: string; target: string }>): Promise<void> {
+  if (shapeBusyId.value) return;
+  const cur = shapeDraft(p);
+  const next = { ...cur, ...patch };
+  if (next.prefix === cur.prefix && next.suffix === cur.suffix && next.pattern === cur.pattern && next.target === cur.target) return;
+  shapeBusyId.value = p.id;
+  try {
+    const updated = await Profile.SetNameShape(p.id, next.prefix, next.suffix, next.pattern, next.target);
+    if (!updated) throw new Error("SetNameShape returned no summary");
+    p.namePrefix = updated.namePrefix || undefined;
+    p.nameSuffix = updated.nameSuffix || undefined;
+    p.namePattern = updated.namePattern || undefined;
+    p.nameTarget = updated.nameTarget || undefined;
+    toast.success(
+      next.prefix || next.suffix || next.pattern
+        ? t("profiles.nameShapeSet")
+        : t("profiles.nameShapeReset"),
+    );
+  } catch (e) {
+    toast.error(errMsg(e));
+  } finally {
+    shapeBusyId.value = null;
+  }
+}
+
 // ---- custom fetch headers (#75, custom-header half) ----
 // Textarea format: one "Name: value" per line. Empty text clears.
 type HeaderMap = { [x: string]: string | undefined };
@@ -639,6 +679,62 @@ onUnmounted(() => window.removeEventListener("keydown", onKeydown));
               {{ intervalLabel(h) }}
             </option>
           </select>
+        </span>
+        <!-- node-name shaping (#213): same-named nodes from different
+             subscriptions stop colliding once prefixed/renamed -->
+        <span class="k">{{ t("profiles.nameShapePrefix") }}</span>
+        <span class="v">
+          <input
+            :value="p.namePrefix ?? ''"
+            :disabled="shapeBusyId === p.id"
+            type="text"
+            class="mono"
+            style="width: 100%; max-width: 280px"
+            :placeholder="t('profiles.nameShapePrefixPh')"
+            :title="t('profiles.nameShapeHint')"
+            :aria-label="t('profiles.nameShapePrefix')"
+            @change="setNameShape(p, { prefix: ($event.target as HTMLInputElement).value })"
+          />
+        </span>
+        <span class="k">{{ t("profiles.nameShapeSuffix") }}</span>
+        <span class="v">
+          <input
+            :value="p.nameSuffix ?? ''"
+            :disabled="shapeBusyId === p.id"
+            type="text"
+            class="mono"
+            style="width: 100%; max-width: 280px"
+            :placeholder="t('profiles.nameShapeSuffixPh')"
+            :title="t('profiles.nameShapeHint')"
+            :aria-label="t('profiles.nameShapeSuffix')"
+            @change="setNameShape(p, { suffix: ($event.target as HTMLInputElement).value })"
+          />
+        </span>
+        <span class="k">{{ t("profiles.nameShapeRename") }}</span>
+        <span class="v row" style="gap: 4px">
+          <input
+            :value="p.namePattern ?? ''"
+            :disabled="shapeBusyId === p.id"
+            type="text"
+            class="mono"
+            style="width: 130px"
+            placeholder="HK-\d+"
+            :title="t('profiles.nameShapeHint')"
+            :aria-label="t('profiles.nameShapeRename')"
+            @change="setNameShape(p, { pattern: ($event.target as HTMLInputElement).value })"
+          />
+          <span class="dim">→</span>
+          <input
+            :value="p.nameTarget ?? ''"
+            :disabled="shapeBusyId === p.id"
+            type="text"
+            class="mono"
+            style="width: 110px"
+            placeholder="HK"
+            :title="t('profiles.nameShapeHint')"
+            :aria-label="t('profiles.nameShapeTarget')"
+            @change="setNameShape(p, { target: ($event.target as HTMLInputElement).value })"
+          />
         </span>
         <template v-if="isUrlSub(p)">
           <span class="k">{{ t("profiles.userAgent") }}</span>
