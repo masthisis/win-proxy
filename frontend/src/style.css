@@ -2360,6 +2360,19 @@ textarea::placeholder {
   color: var(--on-surface-variant);
 }
 
+/* Custom inbound listeners (#212): one bordered row per listener, the
+   open-relay warning in the danger tone (#155 language). */
+.listener-row {
+  border: 1px solid var(--outline-variant);
+  border-radius: var(--radius-md, 8px);
+  padding: 8px;
+  margin-bottom: 8px;
+}
+
+.warn-hint {
+  color: var(--danger, #e06555);
+}
+
 .chip-menu {
   background: var(--panel-2);
   border: 1px solid var(--outline-variant);

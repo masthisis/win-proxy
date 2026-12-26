@@ -231,7 +231,7 @@ func (g *ConfigGen) generateNodes(s settings.Settings, active profile.Summary, h
 	root.Set("profile", newOMap().
 		Set("store-selected", true).
 		Set("store-fake-ip", true))
-	root.Set("listeners", []any{speedtestListener(s)})
+	root.Set("listeners", listenerArray(s))
 
 	if sn := snifferNode(s); sn != nil {
 		root.Set("sniffer", sn)
@@ -448,9 +448,15 @@ func (g *ConfigGen) generateClash(s settings.Settings, active profile.Summary) (
 		Content: groups,
 	})
 
-	// Inject the speed-test listener (merged with any user listeners).
+	// Inject the speed-test listener, then the app's custom listeners
+	// (#212); the user document's own listeners are preserved between the
+	// two (their ports can collide with ours — safe mode catches a bind
+	// failure, and the settings sanitizer can not see user YAML).
 	listeners := mapListValue(rootMap, "listeners")
 	listeners = append([]*yaml.Node{yamlNodeFrom(speedtestListener(s))}, listeners...)
+	if appListeners := settingsListenerNodes(s); len(appListeners) > 0 {
+		listeners = append(listeners, appListeners...)
+	}
 	setMapKey(rootMap, "listeners", &yaml.Node{
 		Kind:    yaml.SequenceNode,
 		Tag:     "!!seq",
@@ -877,6 +883,66 @@ func speedtestListener(s settings.Settings) *yamlx.OMap {
 		// Route this listener straight into the hidden speed-test group,
 		// bypassing rules entirely (mihomo listener `proxy` field).
 		Set("proxy", nr.GroupSpeedTest)
+}
+
+// listenerArray builds the generated `listeners` array (#212): the hidden
+// speed-test listener first, then the user's custom inbound listeners in
+// settings order. With no custom listeners the array is exactly what this
+// function emitted before #212 existed — byte-identical output, the standing
+// discipline for every generation surface.
+func listenerArray(s settings.Settings) []any {
+	nodes := []any{speedtestListener(s)}
+	n := 0
+	for _, l := range s.Listeners {
+		if !l.Enabled {
+			continue
+		}
+		n++
+		nodes = append(nodes, userListenerNode(l, fmt.Sprintf("nr-in-%d", n)))
+	}
+	return nodes
+}
+
+// userListenerNode renders one custom listener per the verified mihomo
+// schema (wiki.metacubex.one/en/config/inbound/listeners/ + /mixed/):
+// common name/type/listen/port; `udp` only for the UDP-capable kinds
+// (mixed/socks — http has no udp field); `users` omitted entirely when no
+// credentials are configured so the listener inherits the global
+// `authentication` block (#155) with core-default semantics.
+func userListenerNode(l settings.ListenerSetting, name string) *yamlx.OMap {
+	n := newOMap().
+		Set("name", name).
+		Set("type", l.Kind).
+		Set("listen", l.Listen).
+		Set("port", l.Port)
+	if l.Kind != "http" && l.UDP {
+		n.Set("udp", true)
+	}
+	if len(l.Users) > 0 {
+		users := make([]any, 0, len(l.Users))
+		for _, u := range l.Users {
+			users = append(users, newOMap().
+				Set("username", u.Username).
+				Set("password", u.Password))
+		}
+		n.Set("users", users)
+	}
+	return n
+}
+
+// settingsListenerNodes renders the enabled custom listeners (#212) as raw
+// yaml nodes for the clash-merge path, mirroring listenerArray's naming.
+func settingsListenerNodes(s settings.Settings) []*yaml.Node {
+	var out []*yaml.Node
+	n := 0
+	for _, l := range s.Listeners {
+		if !l.Enabled {
+			continue
+		}
+		n++
+		out = append(out, yamlNodeFrom(userListenerNode(l, fmt.Sprintf("nr-in-%d", n))))
+	}
+	return out
 }
 
 // providerName maps a profile id to the provider key used in the config.

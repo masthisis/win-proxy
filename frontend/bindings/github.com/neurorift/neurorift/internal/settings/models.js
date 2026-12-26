@@ -678,6 +678,137 @@ export class LAN {
 }
 
 /**
+ * ListenerSetting is one user-defined inbound listener (#212): an extra
+ * mixed/socks/http port generated beyond the app-managed ones. Names are
+ * auto-assigned at generation time (nr-in-N) so rows can never collide
+ * with core policy names or each other.
+ */
+export class ListenerSetting {
+    /**
+     * Creates a new ListenerSetting instance.
+     * @param {Partial<ListenerSetting>} [$$source = {}] - The source object to create the ListenerSetting.
+     */
+    constructor($$source = {}) {
+        if (!("kind" in $$source)) {
+            /**
+             * Kind: mixed | socks | http (mihomo listener types; anything else
+             * is dropped by the sanitizer).
+             * @member
+             * @type {string}
+             */
+            this["kind"] = "";
+        }
+        if (!("port" in $$source)) {
+            /**
+             * Port is the inbound port (1024..65535). Rows colliding with an
+             * app-managed port (mixed / controller / speed-test / PAC) or with
+             * another enabled listener are dropped — the core would refuse to
+             * bind and safe-mode would take the whole config down.
+             * @member
+             * @type {number}
+             */
+            this["port"] = 0;
+        }
+        if (!("listen" in $$source)) {
+            /**
+             * Listen is the bind address; "" = 127.0.0.1. Any valid IP literal
+             * is accepted (0.0.0.0 exposes the port on every interface — the UI
+             * warns to pair it with authentication).
+             * @member
+             * @type {string}
+             */
+            this["listen"] = "";
+        }
+        if (!("udp" in $$source)) {
+            /**
+             * UDP enables UDP relaying for mixed/socks listeners (http has no
+             * udp field in the schema; the generator never emits it there).
+             * @member
+             * @type {boolean}
+             */
+            this["udp"] = false;
+        }
+        if (!("enabled" in $$source)) {
+            /**
+             * Enabled gates emission without deleting the row (same discipline
+             * as custom groups #198: disabled rows survive settings untouched).
+             * @member
+             * @type {boolean}
+             */
+            this["enabled"] = false;
+        }
+        if (!("users" in $$source)) {
+            /**
+             * Users are per-listener credentials (max 32, non-empty after trim,
+             * deduplicated). Empty = the listener inherits the global
+             * authentication block; on 0.0.0.0 with no users and no global auth
+             * it is an open relay — UI warns, generator stays honest to input.
+             * @member
+             * @type {ListenerUser[]}
+             */
+            this["users"] = [];
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new ListenerSetting instance from a string or object.
+     * @param {any} [$$source = {}]
+     * @returns {ListenerSetting}
+     */
+    static createFrom($$source = {}) {
+        const $$createField5_0 = $$createType3;
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        if ("users" in $$parsedSource) {
+            $$parsedSource["users"] = $$createField5_0($$parsedSource["users"]);
+        }
+        return new ListenerSetting(/** @type {Partial<ListenerSetting>} */($$parsedSource));
+    }
+}
+
+/**
+ * ListenerUser is one per-listener credential (#212): mihomo listener
+ * `users` entries. A listener without users falls back to the global
+ * `authentication` block (#155); a listener with users authenticates
+ * against exactly that list.
+ */
+export class ListenerUser {
+    /**
+     * Creates a new ListenerUser instance.
+     * @param {Partial<ListenerUser>} [$$source = {}] - The source object to create the ListenerUser.
+     */
+    constructor($$source = {}) {
+        if (!("username" in $$source)) {
+            /**
+             * @member
+             * @type {string}
+             */
+            this["username"] = "";
+        }
+        if (!("password" in $$source)) {
+            /**
+             * @member
+             * @type {string}
+             */
+            this["password"] = "";
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new ListenerUser instance from a string or object.
+     * @param {any} [$$source = {}]
+     * @returns {ListenerUser}
+     */
+    static createFrom($$source = {}) {
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        return new ListenerUser(/** @type {Partial<ListenerUser>} */($$parsedSource));
+    }
+}
+
+/**
  * Log configures logging verbosity.
  */
 export class Log {
@@ -1397,7 +1528,7 @@ export class ScheduleRule {
      * @returns {ScheduleRule}
      */
     static createFrom($$source = {}) {
-        const $$createField3_0 = $$createType3;
+        const $$createField3_0 = $$createType5;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("windows" in $$parsedSource) {
             $$parsedSource["windows"] = $$createField3_0($$parsedSource["windows"]);
@@ -1448,7 +1579,7 @@ export class ScheduleWindow {
      * @returns {ScheduleWindow}
      */
     static createFrom($$source = {}) {
-        const $$createField0_0 = $$createType4;
+        const $$createField0_0 = $$createType6;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("days" in $$parsedSource) {
             $$parsedSource["days"] = $$createField0_0($$parsedSource["days"]);
@@ -1739,6 +1870,15 @@ export class Settings {
              */
             this["lan"] = (new LAN());
         }
+        if (!("listeners" in $$source)) {
+            /**
+             * Listeners are user-defined inbound listeners (#212): extra
+             * mixed/socks/http ports generated beyond the app-managed ones.
+             * @member
+             * @type {ListenerSetting[]}
+             */
+            this["listeners"] = [];
+        }
         if (!("ruleProviders" in $$source)) {
             /**
              * RuleProviders are mihomo rule-sets + their RULE-SET targets (#115).
@@ -1792,36 +1932,37 @@ export class Settings {
      * @returns {Settings}
      */
     static createFrom($$source = {}) {
-        const $$createField7_0 = $$createType5;
-        const $$createField8_0 = $$createType6;
-        const $$createField9_0 = $$createType7;
-        const $$createField10_0 = $$createType8;
-        const $$createField11_0 = $$createType9;
-        const $$createField12_0 = $$createType10;
-        const $$createField13_0 = $$createType11;
-        const $$createField14_0 = $$createType12;
-        const $$createField15_0 = $$createType13;
-        const $$createField16_0 = $$createType14;
-        const $$createField17_0 = $$createType15;
-        const $$createField18_0 = $$createType16;
-        const $$createField19_0 = $$createType18;
-        const $$createField20_0 = $$createType20;
-        const $$createField21_0 = $$createType22;
-        const $$createField22_0 = $$createType23;
-        const $$createField24_0 = $$createType24;
-        const $$createField25_0 = $$createType25;
-        const $$createField26_0 = $$createType26;
-        const $$createField27_0 = $$createType27;
-        const $$createField28_0 = $$createType28;
-        const $$createField29_0 = $$createType29;
-        const $$createField30_0 = $$createType30;
+        const $$createField7_0 = $$createType7;
+        const $$createField8_0 = $$createType8;
+        const $$createField9_0 = $$createType9;
+        const $$createField10_0 = $$createType10;
+        const $$createField11_0 = $$createType11;
+        const $$createField12_0 = $$createType12;
+        const $$createField13_0 = $$createType13;
+        const $$createField14_0 = $$createType14;
+        const $$createField15_0 = $$createType15;
+        const $$createField16_0 = $$createType16;
+        const $$createField17_0 = $$createType17;
+        const $$createField18_0 = $$createType18;
+        const $$createField19_0 = $$createType20;
+        const $$createField20_0 = $$createType22;
+        const $$createField21_0 = $$createType24;
+        const $$createField22_0 = $$createType25;
+        const $$createField24_0 = $$createType26;
+        const $$createField25_0 = $$createType27;
+        const $$createField26_0 = $$createType28;
+        const $$createField27_0 = $$createType29;
+        const $$createField28_0 = $$createType30;
+        const $$createField29_0 = $$createType31;
+        const $$createField30_0 = $$createType32;
         const $$createField32_0 = $$createType0;
-        const $$createField33_0 = $$createType31;
-        const $$createField34_0 = $$createType33;
-        const $$createField35_0 = $$createType34;
-        const $$createField36_0 = $$createType36;
-        const $$createField37_0 = $$createType37;
-        const $$createField38_0 = $$createType39;
+        const $$createField33_0 = $$createType33;
+        const $$createField34_0 = $$createType35;
+        const $$createField35_0 = $$createType37;
+        const $$createField36_0 = $$createType38;
+        const $$createField37_0 = $$createType40;
+        const $$createField38_0 = $$createType41;
+        const $$createField39_0 = $$createType43;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("ports" in $$parsedSource) {
             $$parsedSource["ports"] = $$createField7_0($$parsedSource["ports"]);
@@ -1898,20 +2039,23 @@ export class Settings {
         if ("lan" in $$parsedSource) {
             $$parsedSource["lan"] = $$createField33_0($$parsedSource["lan"]);
         }
+        if ("listeners" in $$parsedSource) {
+            $$parsedSource["listeners"] = $$createField34_0($$parsedSource["listeners"]);
+        }
         if ("ruleProviders" in $$parsedSource) {
-            $$parsedSource["ruleProviders"] = $$createField34_0($$parsedSource["ruleProviders"]);
+            $$parsedSource["ruleProviders"] = $$createField35_0($$parsedSource["ruleProviders"]);
         }
         if ("hotkeys" in $$parsedSource) {
-            $$parsedSource["hotkeys"] = $$createField35_0($$parsedSource["hotkeys"]);
+            $$parsedSource["hotkeys"] = $$createField36_0($$parsedSource["hotkeys"]);
         }
         if ("schedule" in $$parsedSource) {
-            $$parsedSource["schedule"] = $$createField36_0($$parsedSource["schedule"]);
+            $$parsedSource["schedule"] = $$createField37_0($$parsedSource["schedule"]);
         }
         if ("urlScheme" in $$parsedSource) {
-            $$parsedSource["urlScheme"] = $$createField37_0($$parsedSource["urlScheme"]);
+            $$parsedSource["urlScheme"] = $$createField38_0($$parsedSource["urlScheme"]);
         }
         if ("customGroups" in $$parsedSource) {
-            $$parsedSource["customGroups"] = $$createField38_0($$parsedSource["customGroups"]);
+            $$parsedSource["customGroups"] = $$createField39_0($$parsedSource["customGroups"]);
         }
         return new Settings(/** @type {Partial<Settings>} */($$parsedSource));
     }
@@ -2389,41 +2533,45 @@ export class WindowGeometry {
 // Private type creation functions
 const $$createType0 = $Create.Array($Create.Any);
 const $$createType1 = $Create.Map($Create.Any, $Create.Any);
-const $$createType2 = ScheduleWindow.createFrom;
+const $$createType2 = ListenerUser.createFrom;
 const $$createType3 = $Create.Array($$createType2);
-const $$createType4 = $Create.Array($Create.Any);
-const $$createType5 = Ports.createFrom;
-const $$createType6 = Test.createFrom;
-const $$createType7 = Failover.createFrom;
-const $$createType8 = Core.createFrom;
-const $$createType9 = DNS.createFrom;
-const $$createType10 = Tun.createFrom;
-const $$createType11 = Subscription.createFrom;
-const $$createType12 = Log.createFrom;
-const $$createType13 = PAC.createFrom;
-const $$createType14 = Nodes.createFrom;
-const $$createType15 = KCP.createFrom;
-const $$createType16 = Sniffer.createFrom;
-const $$createType17 = RoutingOverride.createFrom;
-const $$createType18 = $Create.Array($$createType17);
-const $$createType19 = ProxyChain.createFrom;
+const $$createType4 = ScheduleWindow.createFrom;
+const $$createType5 = $Create.Array($$createType4);
+const $$createType6 = $Create.Array($Create.Any);
+const $$createType7 = Ports.createFrom;
+const $$createType8 = Test.createFrom;
+const $$createType9 = Failover.createFrom;
+const $$createType10 = Core.createFrom;
+const $$createType11 = DNS.createFrom;
+const $$createType12 = Tun.createFrom;
+const $$createType13 = Subscription.createFrom;
+const $$createType14 = Log.createFrom;
+const $$createType15 = PAC.createFrom;
+const $$createType16 = Nodes.createFrom;
+const $$createType17 = KCP.createFrom;
+const $$createType18 = Sniffer.createFrom;
+const $$createType19 = RoutingOverride.createFrom;
 const $$createType20 = $Create.Array($$createType19);
-const $$createType21 = RuleScript.createFrom;
+const $$createType21 = ProxyChain.createFrom;
 const $$createType22 = $Create.Array($$createType21);
-const $$createType23 = Routing.createFrom;
-const $$createType24 = Geo.createFrom;
-const $$createType25 = UI.createFrom;
-const $$createType26 = ProxyGuard.createFrom;
-const $$createType27 = Updates.createFrom;
-const $$createType28 = Discovery.createFrom;
-const $$createType29 = Reporting.createFrom;
-const $$createType30 = WindowGeometry.createFrom;
-const $$createType31 = LAN.createFrom;
-const $$createType32 = RuleProvider.createFrom;
-const $$createType33 = $Create.Array($$createType32);
-const $$createType34 = Hotkeys.createFrom;
-const $$createType35 = ScheduleRule.createFrom;
-const $$createType36 = $Create.Array($$createType35);
-const $$createType37 = URLScheme.createFrom;
-const $$createType38 = CustomGroup.createFrom;
-const $$createType39 = $Create.Array($$createType38);
+const $$createType23 = RuleScript.createFrom;
+const $$createType24 = $Create.Array($$createType23);
+const $$createType25 = Routing.createFrom;
+const $$createType26 = Geo.createFrom;
+const $$createType27 = UI.createFrom;
+const $$createType28 = ProxyGuard.createFrom;
+const $$createType29 = Updates.createFrom;
+const $$createType30 = Discovery.createFrom;
+const $$createType31 = Reporting.createFrom;
+const $$createType32 = WindowGeometry.createFrom;
+const $$createType33 = LAN.createFrom;
+const $$createType34 = ListenerSetting.createFrom;
+const $$createType35 = $Create.Array($$createType34);
+const $$createType36 = RuleProvider.createFrom;
+const $$createType37 = $Create.Array($$createType36);
+const $$createType38 = Hotkeys.createFrom;
+const $$createType39 = ScheduleRule.createFrom;
+const $$createType40 = $Create.Array($$createType39);
+const $$createType41 = URLScheme.createFrom;
+const $$createType42 = CustomGroup.createFrom;
+const $$createType43 = $Create.Array($$createType42);
