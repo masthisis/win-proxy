@@ -1,5 +1,61 @@
 # Changelog
 
+## v3.5.0 — your own ports, your own names
+
+### Added: custom inbound listeners (#212, PR #214)
+
+- Settings → Ports gains **Custom listeners**: extra inbound ports
+  (mixed / socks / http) generated into every config — authenticated LAN
+  sharing entry points, per-port legacy tooling, anything the app-managed
+  ports don't cover. v2rayN ships a full inbound list; NeuroRift now has
+  one.
+- Every row carries type, port, bind address (127.0.0.1 / 0.0.0.0), a UDP
+  toggle (hidden on http — the schema has no such field) and an Enabled
+  gate (disabled rows survive in settings untouched, same discipline as
+  custom groups #198). Per-listener credentials (username/password
+  sub-rows) authenticate exactly that listener; a listener without
+  credentials falls back to the global LAN authentication (#155) — the
+  `users` key is omitted entirely, never emitted empty.
+- The generator drops rows the core could never bind before they can take
+  the config down: unknown kinds, out-of-range ports, non-IP listen
+  addresses, and anything colliding with an app-managed port (mixed /
+  controller / speed-test / PAC) or another enabled listener — a bind
+  collision would drop the whole config into safe mode, which is strictly
+  worse than not emitting one listener. English + Persian for every new
+  string; an open-relay warning reuses the #155 language when a 0.0.0.0
+  listener has no credentials and no global auth.
+- With no custom listeners the generated config is byte-identical to
+  v3.4.0's — pinned by a test.
+
+### Added: per-subscription node-name disambiguation (#213, PR #215)
+
+- Profile cards gain **node-name shaping**: a fixed prefix, a fixed
+  suffix, and an optional regex rename (pattern → target). "🇭🇰 IEPL 01"
+  exists in almost every airport's list — with several subscriptions
+  joined, same-named nodes collided in group display, in store-selected
+  persistence (selections are keyed by node name) and in the Test Center
+  rows. Prefixed, they don't.
+- Implemented through the mihomo provider `override` block
+  (`additional-prefix` / `additional-suffix` / `proxy-name` with
+  `pattern`/`target`, Go regexp semantics) — the core does the renaming,
+  no client-side node rewriting. Rename patterns that don't compile are
+  rejected at save; the fields are per-profile, not global (a global
+  prefix would be identical on every provider and could not
+  disambiguate anything).
+- The per-profile fields merge into the #96 global override block per
+  provider; unset fields are never emitted (no shaping + factory
+  defaults = byte-identical config, pinned by a test).
+
+### Changed: mihomo core v1.19.35 → v1.19.36 (PR #216)
+
+- Naive inbound/outbound support (+ UDP-over-TCP), sudoku v2 (tsudoku),
+  `mihomo yq` subcommand in the official binary; share-link fixes
+  (padded base64 in legacy ss links, trojan ws host conversion); UID/
+  PROCESS-NAME rules no longer miss IPv4 traffic from dual-stack sockets
+  on Linux; group delay tests preserve fixed selections via the REST API.
+- The three release checksum pins were recomputed from the published
+  archives, and the mirror-fallback tag follows the bundled tag.
+
 ## v3.4.0 — the rules, live
 
 ### Added: live rules view with hit counters (#204, PR #205)
