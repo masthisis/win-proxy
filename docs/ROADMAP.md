@@ -7,7 +7,14 @@ the standard workflow: issue → branch → PR → CI → squash-merge, followed
 release train (version bump, changelog, tag). This file is kept in sync
 whenever issues close.
 
-Released: v3.4.0 (2026-12-24) — the rules, live: a Rules view (#204, PR
+Released: v3.5.0 (2026-12-27) — your own ports, your own names: custom
+inbound listeners (#212, PR #214) — extra mixed/socks/http ports with
+per-listener auth, bind-collision sanitation and an open-relay warning —
+and per-subscription node-name disambiguation (#213, PR #215) — provider
+override additional-prefix/suffix + proxy-name regex rename so same-named
+nodes from different subscriptions stop colliding — plus the mihomo
+v1.19.36 core bump (PR #216, Naive in/outbound + share-link fixes).
+v3.4.0 (2026-12-24) — the rules, live: a Rules view (#204, PR
 #205) joins the desktop nav and the compact Traffic tab — the ordered live
 rule list from `GET /rules` with hit counters, search, sort-by-hits and
 en/fa labels, closing the last standard diagnostic surface the competitors
@@ -44,6 +51,31 @@ database manager (#106). v1.13.0 (2026-11-24)
 — v2rayNG settings parity (#96) + custom subscription headers (#75);
 v1.12.0 WireGuard import; v1.11.0 (2026-11-22) PAC mode; v1.10.0 TUN service
 complete (#14 done); v1.9.0 TUN service foundation; v1.8.0 sing-box import.
+
+### 0-decies. #212 — custom inbound listeners
+
+> **LANDED — ships in v3.5.0 (PR #214).** Settings → Ports gains a list
+> editor for extra mixed/socks/http inbound ports (mihomo `listeners`
+> schema: name/type/listen/port/udp/users; verified against
+> wiki.metacubex.one/en/config/inbound/listeners/ + /mixed/). Per-listener
+> credentials emit a `users` list; without credentials the `users` key is
+> omitted so the global `authentication` block (#155) applies with
+> core-default semantics. The sanitizer drops rows the core could never
+> bind (unknown kind, out-of-range port, non-IP listen, collision with an
+> app-managed port or another enabled listener) — safe mode must never be
+> reachable from a settings typo. Empty list → byte-identical config.
+> Complements #155 (which hardens the main port only).
+
+### 0-undecies. #213 — per-subscription node-name disambiguation
+
+> **LANDED — ships in v3.5.0 (PR #215).** Every profile can shape its
+> node names via the mihomo provider override block:
+> additional-prefix / additional-suffix for fixed strings, proxy-name
+> {pattern, target} for regex renames (Go regexp, compile-checked at
+> save). Per-profile by design — a global prefix cannot disambiguate.
+> Same-named nodes from different subscriptions stop colliding in group
+> display, store-selected persistence and the Test Center. Unset fields
+> never emit (byte-identical output when unused).
 
 ### 0-novies. #201 — tray parity: TUN toggle, per-group node switching, profile switching
 
