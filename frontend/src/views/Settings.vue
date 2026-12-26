@@ -778,6 +778,35 @@ function removeCustomGroup(i: number): void {
   form.value?.customGroups?.splice(i, 1);
 }
 
+// ---- custom inbound listeners (#212) ----
+function addListener(): void {
+  if (!form.value) return;
+  form.value.listeners = [
+    ...(form.value.listeners ?? []),
+    { kind: "mixed", port: 25000, listen: "127.0.0.1", udp: true, enabled: true, users: [] } as any,
+  ];
+}
+function removeListener(i: number): void {
+  form.value?.listeners?.splice(i, 1);
+}
+function addListenerUser(l: any): void {
+  l.users = [...(l.users ?? []), { username: "", password: "" }];
+}
+function removeListenerUser(l: any, j: number): void {
+  l.users?.splice(j, 1);
+}
+// listenerOpenRelay mirrors the #155 warning: a 0.0.0.0 listener with no
+// per-listener users and no global authentication block accepts the whole
+// LAN (and anything that can reach the interface) without credentials.
+function listenerOpenRelay(l: any): boolean {
+  return !!(
+    l.enabled &&
+    l.listen === "0.0.0.0" &&
+    !l.users?.length &&
+    !form.value?.lan?.authentication?.length
+  );
+}
+
 // ---- schedule (#119) ----
 const DAYS = ["Su", "Mo", "Tu", "We", "Th", "Fr", "Sa"];
 function addScheduleRule(): void {
@@ -1259,6 +1288,59 @@ async function setUiLayout(layout: LayoutMode): Promise<void> {
             <label for="port-speed">{{ t("settings.portSpeedTest") }}</label>
             <input id="port-speed" v-model.number="form.ports.speedTest" type="number" min="1" max="65535" />
           </div>
+        </div>
+
+        <!-- Custom inbound listeners (#212) -->
+        <div v-if="open.ports" style="margin-top: 14px; padding-top: 10px; border-top: 1px solid var(--border)">
+          <div class="row" style="justify-content: space-between">
+            <h3 class="sub-head">{{ t("settings.listeners") }}</h3>
+            <span v-if="form.listeners?.length" class="badge accent">{{ form.listeners.length }}</span>
+          </div>
+          <p class="hint" style="margin: 4px 0 8px">{{ t("settings.listenersHint") }}</p>
+          <div v-if="!form.listeners?.length" class="dim" style="padding: 4px 0 8px">{{ t("settings.listenersEmpty") }}</div>
+          <div v-for="(l, i) in form.listeners" :key="i" class="listener-row">
+            <div class="row" style="gap: 6px; flex-wrap: wrap; align-items: center">
+              <select v-model="l.kind" class="input" style="width: 110px" :aria-label="t('settings.listenersKind')">
+                <option value="mixed">mixed</option>
+                <option value="socks">socks</option>
+                <option value="http">http</option>
+              </select>
+              <input v-model.number="l.port" type="number" min="1024" max="65535" style="width: 100px" :aria-label="t('settings.listenersPort')" />
+              <select v-model="l.listen" class="input mono" style="width: 150px" :aria-label="t('settings.listenersListen')">
+                <option value="127.0.0.1">127.0.0.1</option>
+                <option value="0.0.0.0">0.0.0.0</option>
+              </select>
+              <label v-if="l.kind !== 'http'" class="checkbox" :title="t('settings.listenersUdp')">
+                <input v-model="l.udp" type="checkbox" />
+                <span class="box" />
+                <span>UDP</span>
+              </label>
+              <label class="checkbox" :title="t('settings.listenersEnabled')">
+                <input v-model="l.enabled" type="checkbox" />
+                <span class="box" />
+                <span>{{ t("settings.listenersEnabled") }}</span>
+              </label>
+              <button class="btn-icon" :aria-label="t('common.delete')" :title="t('common.delete')" @click="removeListener(i)">
+                <IconTrash :size="13" />
+              </button>
+            </div>
+            <p v-if="listenerOpenRelay(l)" class="hint warn-hint">{{ t("settings.listenersRelayWarn") }}</p>
+            <div v-for="(u, j) in l.users" :key="j" class="row" style="gap: 6px; margin-top: 5px; align-items: center">
+              <input v-model="u.username" class="input mono" style="width: 140px" :placeholder="t('settings.listenersUser')" :aria-label="t('settings.listenersUser')" />
+              <input v-model="u.password" type="password" class="input mono" style="width: 140px" :placeholder="t('settings.listenersPass')" :aria-label="t('settings.listenersPass')" />
+              <button class="btn-icon" :aria-label="t('common.delete')" :title="t('common.delete')" @click="removeListenerUser(l, j)">
+                <IconTrash :size="13" />
+              </button>
+            </div>
+            <button class="btn sm" style="margin-top: 6px" @click="addListenerUser(l)">
+              <IconPlus :size="13" />
+              {{ t("settings.listenersAddUser") }}
+            </button>
+          </div>
+          <button class="btn sm" style="margin-top: 6px" @click="addListener()">
+            <IconPlus :size="13" />
+            {{ t("settings.listenersAdd") }}
+          </button>
         </div>
       </section>
 

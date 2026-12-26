@@ -480,6 +480,45 @@ type LAN struct {
 	SkipAuthPrefixes []string `json:"skipAuthPrefixes"`
 }
 
+// ListenerUser is one per-listener credential (#212): mihomo listener
+// `users` entries. A listener without users falls back to the global
+// `authentication` block (#155); a listener with users authenticates
+// against exactly that list.
+type ListenerUser struct {
+	Username string `json:"username"`
+	Password string `json:"password"`
+}
+
+// ListenerSetting is one user-defined inbound listener (#212): an extra
+// mixed/socks/http port generated beyond the app-managed ones. Names are
+// auto-assigned at generation time (nr-in-N) so rows can never collide
+// with core policy names or each other.
+type ListenerSetting struct {
+	// Kind: mixed | socks | http (mihomo listener types; anything else
+	// is dropped by the sanitizer).
+	Kind string `json:"kind"`
+	// Port is the inbound port (1024..65535). Rows colliding with an
+	// app-managed port (mixed / controller / speed-test / PAC) or with
+	// another enabled listener are dropped — the core would refuse to
+	// bind and safe-mode would take the whole config down.
+	Port int `json:"port"`
+	// Listen is the bind address; "" = 127.0.0.1. Any valid IP literal
+	// is accepted (0.0.0.0 exposes the port on every interface — the UI
+	// warns to pair it with authentication).
+	Listen string `json:"listen"`
+	// UDP enables UDP relaying for mixed/socks listeners (http has no
+	// udp field in the schema; the generator never emits it there).
+	UDP bool `json:"udp"`
+	// Enabled gates emission without deleting the row (same discipline
+	// as custom groups #198: disabled rows survive settings untouched).
+	Enabled bool `json:"enabled"`
+	// Users are per-listener credentials (max 32, non-empty after trim,
+	// deduplicated). Empty = the listener inherits the global
+	// authentication block; on 0.0.0.0 with no users and no global auth
+	// it is an open relay — UI warns, generator stays honest to input.
+	Users []ListenerUser `json:"users"`
+}
+
 // Subscription holds defaults for subscription auto-updating.
 type Subscription struct {
 	// DefaultIntervalH applies to new subscriptions (0 = manual only).
@@ -604,6 +643,9 @@ type Settings struct {
 	BypassDomains []string `json:"bypassDomains"`
 	// LAN hardens allow-lan (#155): scoped CIDRs + inbound auth.
 	LAN LAN `json:"lan"`
+	// Listeners are user-defined inbound listeners (#212): extra
+	// mixed/socks/http ports generated beyond the app-managed ones.
+	Listeners []ListenerSetting `json:"listeners"`
 	// RuleProviders are mihomo rule-sets + their RULE-SET targets (#115).
 	RuleProviders []RuleProvider `json:"ruleProviders"`
 	// Hotkeys are global OS hotkeys (#153, Windows first).
@@ -784,6 +826,7 @@ func (s *Settings) validate() {
 	s.Routing.AutoExcludeFilter = sanitizeRegex(s.Routing.AutoExcludeFilter)
 	s.RuleProviders = sanitizeRuleProviders(s.RuleProviders)
 	s.CustomGroups = sanitizeCustomGroups(s.CustomGroups)
+	s.Listeners = sanitizeListeners(s.Listeners, s.Ports, s.PAC.Port)
 	s.Hotkeys.ToggleProxy = sanitizeCombo(s.Hotkeys.ToggleProxy)
 	s.Hotkeys.ToggleTun = sanitizeCombo(s.Hotkeys.ToggleTun)
 	s.Hotkeys.ShowHide = sanitizeCombo(s.Hotkeys.ShowHide)
@@ -1091,7 +1134,8 @@ func NeedsConfigReload(a, b Settings) bool {
 		!routingOverridesEqual(a.RoutingOverrides, b.RoutingOverrides) ||
 		!proxyChainsEqual(a.ProxyChains, b.ProxyChains) ||
 		!ruleScriptsEqual(a.RuleScripts, b.RuleScripts) ||
-		!customGroupsEqual(a.CustomGroups, b.CustomGroups)
+		!customGroupsEqual(a.CustomGroups, b.CustomGroups) ||
+		!listenersEqual(a.Listeners, b.Listeners)
 }
 
 // proxyChainsEqual compares two chain lists (order must match — the
@@ -1155,6 +1199,104 @@ func customGroupsEqual(a, b []CustomGroup) bool {
 		}
 	}
 	return true
+}
+
+// listenersEqual compares two listener lists (order must match — the
+// generated config emits listeners in list order, and nr-in-N names follow
+// it). Users are behavior, so they compare element-wise too.
+func listenersEqual(a, b []ListenerSetting) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for i := range a {
+		if a[i].Kind != b[i].Kind || a[i].Port != b[i].Port ||
+			a[i].Listen != b[i].Listen || a[i].UDP != b[i].UDP ||
+			a[i].Enabled != b[i].Enabled || len(a[i].Users) != len(b[i].Users) {
+			return false
+		}
+		for j := range a[i].Users {
+			if a[i].Users[j] != b[i].Users[j] {
+				return false
+			}
+		}
+	}
+	return true
+}
+
+// listenerMaxUsers caps per-listener credentials (same ceiling as the #155
+// global authentication list — these are LAN-sharing credentials, not bulk data).
+const listenerMaxUsers = 32
+
+// sanitizeListeners validates the user listener list (#212): drops rows the
+// core could never accept (unknown kind, out-of-range port, non-IP listen
+// address) and rows that would collide at bind time (an app-managed port or
+// another enabled listener) — a collision would make the core refuse the
+// whole config and drop us into safe mode, which is strictly worse than not
+// emitting the listener. Users are trimmed, deduplicated and capped.
+func sanitizeListeners(in []ListenerSetting, ports Ports, pacPort int) []ListenerSetting {
+	if len(in) == 0 {
+		return []ListenerSetting{}
+	}
+	reserved := map[int]bool{
+		ports.Mixed:      true,
+		ports.Controller: true,
+		ports.SpeedTest:  true,
+	}
+	if pacPort > 0 {
+		reserved[pacPort] = true
+	}
+	out := make([]ListenerSetting, 0, len(in))
+	for _, l := range in {
+		switch l.Kind {
+		case "mixed", "socks", "http":
+		default:
+			continue
+		}
+		if l.Port < 1024 || l.Port > 65535 || reserved[l.Port] {
+			continue
+		}
+		// Per-kind hygiene: http has no udp field in the listener schema,
+		// so a stale toggle from a switched kind never leaks into the
+		// config (same discipline as custom groups' per-type knobs).
+		if l.Kind == "http" {
+			l.UDP = false
+		}
+		l.Listen = strings.TrimSpace(l.Listen)
+		if l.Listen == "" {
+			l.Listen = "127.0.0.1"
+		} else if net.ParseIP(l.Listen) == nil {
+			continue // only literal addresses are bindable
+		}
+		seen := map[string]bool{}
+		users := make([]ListenerUser, 0, len(l.Users))
+		for _, u := range l.Users {
+			u.Username = strings.TrimSpace(u.Username)
+			u.Password = strings.TrimSpace(u.Password)
+			if u.Username == "" || u.Password == "" || len(u.Username) > 64 || len(u.Password) > 128 {
+				continue
+			}
+			if seen[u.Username] {
+				continue
+			}
+			seen[u.Username] = true
+			users = append(users, u)
+			if len(users) >= listenerMaxUsers {
+				break
+			}
+		}
+		l.Users = users
+		out = append(out, l)
+		if l.Enabled {
+			// An enabled listener reserves its port for the rows
+			// that follow; disabled rows bind nothing and never
+			// reserve.
+			reserved[l.Port] = true
+		}
+		if len(out) >= 16 {
+			break
+		}
+	}
+	return out
 }
 
 // slicesEqual compares two string slices (order sensitive).
