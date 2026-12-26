@@ -74,7 +74,7 @@ const (
 	// with. When github.com AND every mirror are unreachable the installer
 	// falls back to this pinned tag so a fresh install can still succeed
 	// via whichever mirror comes back first.
-	fallbackKnownTag = "v1.19.35"
+	fallbackKnownTag = "v1.19.36"
 )
 
 // builtinMirrors lives in internal/ghfetch (BuiltinMirrors); the built-in

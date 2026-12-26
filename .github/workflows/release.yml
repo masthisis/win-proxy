@@ -15,13 +15,13 @@ concurrency:
   cancel-in-progress: false
 
 env:
-  MIHOMO_TAG: v1.19.35
+  MIHOMO_TAG: v1.19.36
   # Pinned SHA256 of the core archives, verified after download (#191).
   # mihomo does not publish checksum files, so the pins ARE the check —
   # update all three lines together with MIHOMO_TAG.
-  MIHOMO_WINDOWS_ZIP_SHA256: 802bfedf75c9ae55dbf8140941467dffb38750e802a2332dc3f6ad66fc436a18
-  MIHOMO_WINDOWS_COMPATIBLE_ZIP_SHA256: ef7dd4dfd66a3c0f89325b6a69a946ca0962f5419c2e35df70d64647cde5dc6a
-  MIHOMO_LINUX_GZ_SHA256: 1230ba33f77f9da3a79583a4ebaacf12c4fb61884a4e9f178e96ced3f685f72a
+  MIHOMO_WINDOWS_ZIP_SHA256: be7d4d65be38412824e1e2b0a416ca05ddacaaf74153756b4f0b7285c678cde7
+  MIHOMO_WINDOWS_COMPATIBLE_ZIP_SHA256: db4f54de11ebc2e8dcfeb1fe5bee722a4cdcafe66c5f79fc652a55ad98911609
+  MIHOMO_LINUX_GZ_SHA256: 05b3d60ccfd828ce62f5b70e1e24f15b8e4cda312e4795d82775ed3ce0c0ffcf
 
 jobs:
   build-windows:
