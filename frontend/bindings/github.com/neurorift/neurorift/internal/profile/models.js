@@ -213,6 +213,47 @@ export class Profile {
              */
             this["enhance"] = undefined;
         }
+        if (/** @type {any} */(false)) {
+            /**
+             * NamePrefix prepends a fixed string to every node name this
+             * subscription serves (#213), via the mihomo provider override
+             * additional-prefix field. Same-named nodes from different
+             * subscriptions stop colliding in group display, store-selected
+             * persistence and the Test Center. "" = untouched.
+             * @member
+             * @type {string | undefined}
+             */
+            this["namePrefix"] = undefined;
+        }
+        if (/** @type {any} */(false)) {
+            /**
+             * NameSuffix appends a fixed string to every node name (#213,
+             * additional-suffix). "" = untouched.
+             * @member
+             * @type {string | undefined}
+             */
+            this["nameSuffix"] = undefined;
+        }
+        if (/** @type {any} */(false)) {
+            /**
+             * NamePattern is the regex pattern of the provider proxy-name rename
+             * (#213): names matching it are rewritten to NameTarget (Go regexp
+             * semantics — validated at set time, the core would reject an
+             * un-compilable pattern). "" = no rename.
+             * @member
+             * @type {string | undefined}
+             */
+            this["namePattern"] = undefined;
+        }
+        if (/** @type {any} */(false)) {
+            /**
+             * NameTarget is the replacement template for NamePattern matches
+             * (#213). Only meaningful together with NamePattern.
+             * @member
+             * @type {string | undefined}
+             */
+            this["nameTarget"] = undefined;
+        }
 
         Object.assign(this, $$source);
     }

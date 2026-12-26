@@ -182,6 +182,24 @@ export function SetInterval(id, hours) {
 }
 
 /**
+ * SetNameShape configures per-subscription node-name disambiguation
+ * (#213): fixed prefix/suffix plus an optional proxy-name regex rename
+ * ("" pieces clear; the pattern must compile — validated in the manager).
+ * Returns the updated summary so the caller can sync its local state.
+ * @param {string} id
+ * @param {string} prefix
+ * @param {string} suffix
+ * @param {string} pattern
+ * @param {string} target
+ * @returns {$CancellablePromise<profile$0.Summary | null>}
+ */
+export function SetNameShape(id, prefix, suffix, pattern, target) {
+    return $Call.ByID(3628363936, id, prefix, suffix, pattern, target).then(/** @type {($result: any) => any} */(($result) => {
+        return $$createType1($result);
+    }));
+}
+
+/**
  * SetUnion toggles a profile's membership in the routing union (#48).
  * @param {string} id
  * @param {boolean} on
