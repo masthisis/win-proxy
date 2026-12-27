@@ -1,5 +1,45 @@
 # Changelog
 
+## v3.6.0 — the OS stays out of your way, and the core gets a face
+
+### Added: editable system-proxy bypass list (#218, PR #220)
+
+- Settings → General gains the **System proxy bypass list** editor the
+  backend always supported but never exposed: `bypassDomains` was joined
+  into the Windows `ProxyOverride` registry value on every enable and on
+  every proxy-guard re-apply — with no UI, keeping a NAS / intranet /
+  captive-portal host off the proxy meant hand-editing the registry (the
+  exact behavior the proxy-lease work fought against).
+- One entry per line, Windows ProxyOverride syntax (`<local>`, `127.*`,
+  `*.corp.example.com`); a **Restore defaults** button goes through a new
+  `SettingsService.DefaultBypassDomains()` binding so the UI and
+  `settings.Default()` share one source of truth.
+- Sanitized on save (`sanitizeBypassDomains`): trim, drop empties and
+  oversized entries, case-insensitive dedupe (first spelling wins),
+  128-entry cap — the whole list becomes a single registry string.
+- **Immediate re-apply**: saving with the system proxy enabled re-writes
+  `ProxyOverride` right away — ownership checked via the server string, so
+  a foreign proxy the user pointed at themselves is never touched; the
+  guard expectation stays in sync. English + Persian for every new string.
+
+### Added: the mihomo web dashboard via external-ui (#219, PR #221)
+
+- Settings → Core gains a **Web dashboard** select — Off (default) /
+  **metacubexd** / **zashboard** — and an **Open dashboard** button that
+  opens `http://127.0.0.1:<controller>/ui/` with host/port/secret
+  pre-filled for the dashboard login (the URL never leaves the machine).
+  Every competitor ships this escape hatch (v2rayN, Clash Verge Rev,
+  Nekoray); the core serves it with zero extra processes.
+- Both config paths emit `external-ui` / `external-ui-name` /
+  `external-ui-url` only when a dashboard is selected. The gh-pages zip URL
+  carries the user's `GhProxyPrefix` — the core performs the download
+  itself on first start, so the mirror must be baked into the generated
+  URL (same discipline as the geox mirrors, #106).
+- Dashboard off = **byte-identical config**, pinned by
+  `TestDashboardOff_ByteIdenticalDiscipline` (the #212/#213 contract).
+  Schema verified against wiki.metacubex.one/en/config/general/; en/fa
+  complete.
+
 ## v3.5.0 — your own ports, your own names
 
 ### Added: custom inbound listeners (#212, PR #214)

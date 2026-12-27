@@ -7,7 +7,17 @@ the standard workflow: issue → branch → PR → CI → squash-merge, followed
 release train (version bump, changelog, tag). This file is kept in sync
 whenever issues close.
 
-Released: v3.5.0 (2026-12-27) — your own ports, your own names: custom
+Released: v3.6.0 (2026-12-27) — the OS stays out of your way, and the core
+gets a face: the editable system-proxy bypass list (#218, PR #220) —
+Settings → General editor for the OS-level ProxyOverride list the backend
+always wrote (enable path + guard re-apply), with restore-defaults binding,
+save-time sanitization (trim / case-insensitive dedupe / cap 128) and
+immediate re-apply under a lease we own — and the mihomo web dashboard
+(#219, PR #221) — Settings → Core select (metacubexd / zashboard) + Open
+dashboard button; configgen emits external-ui/-name/-url with the
+mirror-prefixed gh-pages zip only when selected; off = byte-identical
+config, pinned.
+v3.5.0 (2026-12-27) — your own ports, your own names: custom
 inbound listeners (#212, PR #214) — extra mixed/socks/http ports with
 per-listener auth, bind-collision sanitation and an open-relay warning —
 and per-subscription node-name disambiguation (#213, PR #215) — provider
@@ -51,6 +61,31 @@ database manager (#106). v1.13.0 (2026-11-24)
 — v2rayNG settings parity (#96) + custom subscription headers (#75);
 v1.12.0 WireGuard import; v1.11.0 (2026-11-22) PAC mode; v1.10.0 TUN service
 complete (#14 done); v1.9.0 TUN service foundation; v1.8.0 sing-box import.
+
+### 0-duodecies. #219 — mihomo web dashboard via external-ui
+
+> **LANDED — ships in v3.6.0 (PR #221).** Settings → Core gains a dashboard
+> select (Off / metacubexd / zashboard) + an Open dashboard button opening
+> `http://127.0.0.1:<controller>/ui/` with host/port/secret pre-filled.
+> configgen emits `external-ui: ui` + `external-ui-name` + `external-ui-url`
+> only when a dashboard is chosen; the gh-pages zip URL carries the user's
+> `GhProxyPrefix` because the core performs the download itself on first
+> start (same mirror discipline as the geox mirrors, #106). Schema verified
+> against wiki.metacubex.one/en/config/general/. Off = byte-identical
+> config, pinned by a test.
+
+### 0-undecies-bis. #218 — editable system-proxy bypass list
+
+> **LANDED — ships in v3.6.0 (PR #220).** Settings → General gains the
+> bypass editor for `bypassDomains` — the OS-level ProxyOverride list the
+> backend always wrote (enable path + proxy-guard re-apply) without any UI.
+> One entry per line, Windows ProxyOverride syntax; Restore defaults via
+> `SettingsService.DefaultBypassDomains()` (one source of truth with
+> `settings.Default()`). Save-time sanitization: trim, drop empties/
+> oversized, case-insensitive dedupe (first wins), cap 128. Saving while
+> the system proxy is on re-applies the registry value immediately — only
+> under a lease we own (server-string ownership check), guard expectation
+> kept in sync. en/fa complete.
 
 ### 0-decies. #212 — custom inbound listeners
 
