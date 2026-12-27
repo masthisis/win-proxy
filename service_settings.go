@@ -47,7 +47,37 @@ func (s *SettingsService) Save(next settings.Settings) (settings.Settings, error
 			s.c.Log.Warn("pac re-apply after settings save failed", "err", err)
 		}
 	}
+	// Bypass list edits (#218) must reach ProxyOverride immediately — the
+	// registry write only happens on enable/re-apply, so a save while the
+	// system proxy is on would otherwise leave the old list active until
+	// the next guard tick. Re-applied only under a lease we own.
+	if !slices.Equal(prev.BypassDomains, saved.BypassDomains) {
+		s.reapplyBypass(saved)
+	}
 	return saved, nil
+}
+
+// reapplyBypass (#218) rewrites the OS bypass list with the saved entries
+// when our system proxy is currently enabled. Ownership is checked via the
+// server string: a foreign proxy the user pointed at themselves is never
+// touched. Best effort — a failure is logged, the next guard re-apply will
+// carry the new list anyway.
+func (s *SettingsService) reapplyBypass(sv settings.Settings) {
+	cur, err := platform.GetSystemProxy()
+	if err != nil || !cur.Enabled || cur.Server != proxyServer(sv) {
+		return
+	}
+	if err := platform.SetSystemProxy(true, proxyServer(sv), strings.Join(sv.BypassDomains, ";")); err != nil {
+		s.c.Log.Warn("bypass re-apply after save failed", "err", err)
+		return
+	}
+	s.c.ProxyGuard.SetExpected(true)
+}
+
+// DefaultBypassDomains (#218) returns the factory bypass list for the
+// Settings restore-defaults action — one source of truth with Default().
+func (s *SettingsService) DefaultBypassDomains() []string {
+	return settings.DefaultBypassDomains()
 }
 
 // AddProxyChain creates or replaces the chain for a landing node (#107):
