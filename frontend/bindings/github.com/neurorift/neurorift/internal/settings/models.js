@@ -48,6 +48,17 @@ export class Core {
              */
             this["ghProxyPrefix"] = "";
         }
+        if (!("dashboard" in $$source)) {
+            /**
+             * Dashboard selects the web dashboard served by the core itself at
+             * http://127.0.0.1:<controller>/ui/ (#219): "" (off, default),
+             * "metacubexd" or "zashboard". The core downloads the dashboard zip on
+             * first start — the download honors GhProxyPrefix.
+             * @member
+             * @type {string}
+             */
+            this["dashboard"] = "";
+        }
 
         Object.assign(this, $$source);
     }
@@ -1856,7 +1867,10 @@ export class Settings {
         }
         if (!("bypassDomains" in $$source)) {
             /**
-             * BypassDomains are appended to the system-proxy bypass list.
+             * BypassDomains is the OS-level system-proxy bypass list (Windows
+             * ProxyOverride syntax: "<local>", "127.*", "*.corp.example.com"), joined
+             * with ';' and written whenever our system proxy is enabled — both the
+             * enable path and every proxy-guard re-apply. Editable in Settings (#218).
              * @member
              * @type {string[]}
              */

@@ -17,6 +17,7 @@ import (
 	"fmt"
 	"net"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 
@@ -289,6 +290,11 @@ type Core struct {
 	// GhProxyPrefix is an optional mirror prefix for github downloads,
 	// e.g. "https://gh-proxy.com/" — critical for censored networks.
 	GhProxyPrefix string `json:"ghProxyPrefix"`
+	// Dashboard selects the web dashboard served by the core itself at
+	// http://127.0.0.1:<controller>/ui/ (#219): "" (off, default),
+	// "metacubexd" or "zashboard". The core downloads the dashboard zip on
+	// first start — the download honors GhProxyPrefix.
+	Dashboard string `json:"dashboard"`
 }
 
 // DNS controls the generated mihomo dns block.
@@ -639,7 +645,10 @@ type Settings struct {
 	Window     WindowGeometry `json:"window"` // main-window geometry (#44)
 	// ControllerSecret authenticates the local mihomo API (auto-generated).
 	ControllerSecret string `json:"controllerSecret"`
-	// BypassDomains are appended to the system-proxy bypass list.
+	// BypassDomains is the OS-level system-proxy bypass list (Windows
+	// ProxyOverride syntax: "<local>", "127.*", "*.corp.example.com"), joined
+	// with ';' and written whenever our system proxy is enabled — both the
+	// enable path and every proxy-guard re-apply. Editable in Settings (#218).
 	BypassDomains []string `json:"bypassDomains"`
 	// LAN hardens allow-lan (#155): scoped CIDRs + inbound auth.
 	LAN LAN `json:"lan"`
@@ -694,6 +703,7 @@ func Default() Settings {
 			AutoUpdate:      true,
 			UpdateIntervalH: 24,
 			GhProxyPrefix:   "",
+			Dashboard:       "", // off until the user picks one (#219)
 		},
 		DNS: DNS{
 			Override: true,
@@ -743,12 +753,21 @@ func Default() Settings {
 		Schedule:      []ScheduleRule{},
 		RuleProviders: []RuleProvider{},
 		CustomGroups:  []CustomGroup{},
-		BypassDomains: []string{
-			"localhost", "127.*", "10.*", "172.16.*", "172.17.*", "172.18.*",
-			"172.19.*", "172.2*.*", "172.30.*", "172.31.*", "192.168.*", "<local>",
-		},
+		BypassDomains: DefaultBypassDomains(),
 	}
 }
+
+// defaultBypassDomains is the factory system-proxy bypass list (#218):
+// loopback + RFC1918 ranges + Windows' own <local> token. Kept in one place
+// so the UI's restore-defaults action and the factory settings cannot drift.
+var defaultBypassDomains = []string{
+	"localhost", "127.*", "10.*", "172.16.*", "172.17.*", "172.18.*",
+	"172.19.*", "172.2*.*", "172.30.*", "172.31.*", "192.168.*", "<local>",
+}
+
+// DefaultBypassDomains returns a copy of the factory bypass list (#218) so
+// callers can freely mutate the result without touching the defaults.
+func DefaultBypassDomains() []string { return slices.Clone(defaultBypassDomains) }
 
 // validate clamps every bounded field to a sane range. It never fails;
 // invalid values fall back to their defaults.
@@ -827,6 +846,15 @@ func (s *Settings) validate() {
 	s.RuleProviders = sanitizeRuleProviders(s.RuleProviders)
 	s.CustomGroups = sanitizeCustomGroups(s.CustomGroups)
 	s.Listeners = sanitizeListeners(s.Listeners, s.Ports, s.PAC.Port)
+	// Bypass list (#218): trim, dedupe (case-insensitive, first wins) and
+	// cap — the list becomes a single ProxyOverride registry string.
+	s.BypassDomains = sanitizeBypassDomains(s.BypassDomains)
+	// Dashboard selector (#219): anything unknown is off.
+	switch s.Core.Dashboard {
+	case "", "metacubexd", "zashboard":
+	default:
+		s.Core.Dashboard = ""
+	}
 	s.Hotkeys.ToggleProxy = sanitizeCombo(s.Hotkeys.ToggleProxy)
 	s.Hotkeys.ToggleTun = sanitizeCombo(s.Hotkeys.ToggleTun)
 	s.Hotkeys.ShowHide = sanitizeCombo(s.Hotkeys.ShowHide)
@@ -1325,6 +1353,32 @@ func sanitizeStrings(in []string, maxEntries, maxLen int) []string {
 		}
 		out = append(out, v)
 		if len(out) >= maxEntries {
+			break
+		}
+	}
+	return out
+}
+
+// sanitizeBypassDomains (#218) prepares the OS bypass list: trims entries,
+// drops empties and oversized ones, dedupes case-insensitively (first wins —
+// the user's spelling is kept) and caps the list. The whole list is joined
+// with ';' into the single ProxyOverride registry value, so a runaway list
+// would bloat that value for no benefit.
+func sanitizeBypassDomains(in []string) []string {
+	out := make([]string, 0, len(in))
+	seen := make(map[string]bool, len(in))
+	for _, v := range in {
+		v = strings.TrimSpace(v)
+		if v == "" || len(v) > 253 {
+			continue
+		}
+		key := strings.ToLower(v)
+		if seen[key] {
+			continue
+		}
+		seen[key] = true
+		out = append(out, v)
+		if len(out) >= 128 {
 			break
 		}
 	}

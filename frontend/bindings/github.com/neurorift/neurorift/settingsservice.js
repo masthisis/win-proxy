@@ -31,13 +31,24 @@ export function AddProxyChain(node, via) {
 }
 
 /**
+ * DefaultBypassDomains (#218) returns the factory bypass list for the
+ * Settings restore-defaults action — one source of truth with Default().
+ * @returns {$CancellablePromise<string[]>}
+ */
+export function DefaultBypassDomains() {
+    return $Call.ByID(3638501154).then(/** @type {($result: any) => any} */(($result) => {
+        return $$createType2($result);
+    }));
+}
+
+/**
  * DeleteRuleScript removes the script with the given id (#17).
  * @param {string} id
  * @returns {$CancellablePromise<settings$0.RuleScript[]>}
  */
 export function DeleteRuleScript(id) {
     return $Call.ByID(2489122598, id).then(/** @type {($result: any) => any} */(($result) => {
-        return $$createType3($result);
+        return $$createType4($result);
     }));
 }
 
@@ -47,7 +58,7 @@ export function DeleteRuleScript(id) {
  */
 export function Get() {
     return $Call.ByID(710695688).then(/** @type {($result: any) => any} */(($result) => {
-        return $$createType4($result);
+        return $$createType5($result);
     }));
 }
 
@@ -59,7 +70,7 @@ export function Get() {
  */
 export function PreviewRuleScript(source) {
     return $Call.ByID(1228966277, source).then(/** @type {($result: any) => any} */(($result) => {
-        return $$createType5($result);
+        return $$createType2($result);
     }));
 }
 
@@ -81,7 +92,7 @@ export function RemoveProxyChain(id) {
  */
 export function Save(next) {
     return $Call.ByID(2704157817, next).then(/** @type {($result: any) => any} */(($result) => {
-        return $$createType4($result);
+        return $$createType5($result);
     }));
 }
 
@@ -96,14 +107,14 @@ export function Save(next) {
  */
 export function SaveRuleScript(sc) {
     return $Call.ByID(40168808, sc).then(/** @type {($result: any) => any} */(($result) => {
-        return $$createType3($result);
+        return $$createType4($result);
     }));
 }
 
 // Private type creation functions
 const $$createType0 = settings$0.ProxyChain.createFrom;
 const $$createType1 = $Create.Array($$createType0);
-const $$createType2 = settings$0.RuleScript.createFrom;
-const $$createType3 = $Create.Array($$createType2);
-const $$createType4 = settings$0.Settings.createFrom;
-const $$createType5 = $Create.Array($Create.Any);
+const $$createType2 = $Create.Array($Create.Any);
+const $$createType3 = settings$0.RuleScript.createFrom;
+const $$createType4 = $Create.Array($$createType3);
+const $$createType5 = settings$0.Settings.createFrom;
