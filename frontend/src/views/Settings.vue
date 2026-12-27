@@ -631,6 +631,35 @@ const dnsText = computed<string>({
   },
 });
 
+// ---- system-proxy bypass list (#218) ----
+// Windows ProxyOverride syntax, one entry per line. The backend sanitizes
+// (trim/dedupe/cap) on save and re-applies the list to the registry while
+// our system proxy is enabled, so edits land without a restart.
+const bypassText = computed<string>({
+  get: () => (form.value?.bypassDomains ?? []).join("\n"),
+  set: (v: string) => {
+    if (!form.value) return;
+    form.value.bypassDomains = v
+      .split(/\r?\n/)
+      .map((s) => s.trim())
+      .filter(Boolean);
+  },
+});
+const bypassRestoring = ref(false);
+async function restoreBypassDefaults(): Promise<void> {
+  if (bypassRestoring.value) return;
+  bypassRestoring.value = true;
+  try {
+    const defaults = await SettingsSvc.DefaultBypassDomains();
+    if (form.value) form.value.bypassDomains = defaults ?? [];
+    toast.success(t("settings.bypassRestored"));
+  } catch (e) {
+    toast.error(errMsg(e));
+  } finally {
+    bypassRestoring.value = false;
+  }
+}
+
 // ---- connection defaults (#96) ----
 // The KCP section acts as defaults for vmess kcp-transport nodes; the
 // backend only emits the override when the section deviates from the
@@ -1224,6 +1253,26 @@ async function setUiLayout(layout: LayoutMode): Promise<void> {
             <span class="box" />
             <span>{{ t("settings.autostart") }}</span>
           </label>
+          <!-- Bypass list (#218): the OS-level ProxyOverride entries used
+               whenever our system proxy is enabled. Saved entries are
+               re-applied to the registry immediately (backend Save). -->
+          <div class="field span-all">
+            <label for="set-bypass">{{ t("settings.bypassList") }}</label>
+            <textarea
+              id="set-bypass"
+              v-model="bypassText"
+              rows="6"
+              class="mono"
+              spellcheck="false"
+              :placeholder="'localhost\n127.*\n192.168.*\n<local>\n*.corp.example.com'"
+            />
+            <span class="hint">{{ t("settings.bypassHint") }}</span>
+            <div style="margin-top: 8px">
+              <button class="btn sm" type="button" :disabled="bypassRestoring" @click="restoreBypassDefaults">
+                {{ t("settings.bypassRestore") }}
+              </button>
+            </div>
+          </div>
         </div>
 
         <!-- LAN proxy discovery (#181); stored inverted, see settings.go -->
