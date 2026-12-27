@@ -48,6 +48,17 @@ export class Core {
              */
             this["ghProxyPrefix"] = "";
         }
+        if (!("dashboard" in $$source)) {
+            /**
+             * Dashboard selects the web dashboard served by the core itself at
+             * http://127.0.0.1:<controller>/ui/ (#219): "" (off, default),
+             * "metacubexd" or "zashboard". The core downloads the dashboard zip on
+             * first start — the baked download URL honors GhProxyPrefix.
+             * @member
+             * @type {string}
+             */
+            this["dashboard"] = "";
+        }
 
         Object.assign(this, $$source);
     }

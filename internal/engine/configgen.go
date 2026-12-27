@@ -253,6 +253,14 @@ func (g *ConfigGen) generateNodes(s settings.Settings, active profile.Summary, h
 	root.Set("log-level", s.Log.CoreLevel)
 	root.Set("external-controller", fmt.Sprintf("127.0.0.1:%d", s.Ports.Controller))
 	root.Set("secret", s.ControllerSecret)
+	// Web dashboard (#219): when the user picked one, the core serves it
+	// from the controller port and downloads the zip itself on first start
+	// (into <coreDir>/ui — external-ui is relative to the core's -d dir).
+	if u := dashboardUIURL(s.Core.Dashboard, s.Core.GhProxyPrefix); u != "" {
+		root.Set("external-ui", "ui")
+		root.Set("external-ui-name", s.Core.Dashboard)
+		root.Set("external-ui-url", u)
+	}
 	root.Set("unified-delay", true)
 	root.Set("tcp-concurrent", true)
 	root.Set("geodata-mode", false)
@@ -422,6 +430,12 @@ func (g *ConfigGen) generateClash(s settings.Settings, active profile.Summary) (
 	setStr("log-level", s.Log.CoreLevel)
 	setStr("external-controller", fmt.Sprintf("127.0.0.1:%d", s.Ports.Controller))
 	setStr("secret", s.ControllerSecret)
+	// Web dashboard (#219), same contract as the nodes path.
+	if u := dashboardUIURL(s.Core.Dashboard, s.Core.GhProxyPrefix); u != "" {
+		setStr("external-ui", "ui")
+		setStr("external-ui-name", s.Core.Dashboard)
+		setStr("external-ui-url", u)
+	}
 	// allow-lan / bind-address
 	setMapKey(rootMap, "allow-lan", scalarBool(s.AllowLan))
 	bind := "127.0.0.1"
@@ -1639,6 +1653,32 @@ func spliceRulesBeforeMatch(rootMap *yaml.Node, lines []string) {
 		Tag:     "!!seq",
 		Content: merged,
 	})
+}
+
+// dashboardUIs (#219) maps the settings selector to the dashboard's
+// gh-pages zip. Schema verified against wiki.metacubex.one/en/config/general/:
+// the core downloads external-ui-url into external-ui (subdir
+// external-ui-name) when the directory is missing and serves it at
+// <external-controller>/ui.
+var dashboardUIs = map[string]string{
+	"metacubexd": "https://github.com/MetaCubeX/metacubexd/archive/refs/heads/gh-pages.zip",
+	"zashboard":  "https://github.com/Zephyruso/zashboard/archive/refs/heads/gh-pages.zip",
+}
+
+// dashboardUIURL returns the download URL for the selected dashboard with the
+// user's mirror prefix baked in (the core performs the download, so the
+// prefix must be part of the generated URL — same discipline as the geox
+// mirrors). "" when off or the selector is unknown; the unknown case is
+// belt-and-braces, settings.validate() already resets it to off.
+func dashboardUIURL(sel, mirror string) string {
+	u, ok := dashboardUIs[sel]
+	if !ok {
+		return ""
+	}
+	if p := strings.TrimSuffix(strings.TrimSpace(mirror), "/"); p != "" && strings.HasPrefix(p, "http") {
+		return p + "/" + u
+	}
+	return u
 }
 
 // geoMirrors returns the geodata URLs for the configured mirror preset

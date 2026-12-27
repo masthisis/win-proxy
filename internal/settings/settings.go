@@ -289,6 +289,11 @@ type Core struct {
 	// GhProxyPrefix is an optional mirror prefix for github downloads,
 	// e.g. "https://gh-proxy.com/" — critical for censored networks.
 	GhProxyPrefix string `json:"ghProxyPrefix"`
+	// Dashboard selects the web dashboard served by the core itself at
+	// http://127.0.0.1:<controller>/ui/ (#219): "" (off, default),
+	// "metacubexd" or "zashboard". The core downloads the dashboard zip on
+	// first start — the baked download URL honors GhProxyPrefix.
+	Dashboard string `json:"dashboard"`
 }
 
 // DNS controls the generated mihomo dns block.
@@ -786,6 +791,12 @@ func (s *Settings) validate() {
 		s.Core.Channel = "stable"
 	}
 	s.Core.UpdateIntervalH = clampInt(s.Core.UpdateIntervalH, 1, 24*14, d.Core.UpdateIntervalH)
+	// Dashboard selector (#219): anything unknown is off.
+	switch s.Core.Dashboard {
+	case "", "metacubexd", "zashboard":
+	default:
+		s.Core.Dashboard = ""
+	}
 
 	switch s.Tun.Stack {
 	case "system", "gvisor", "mixed":

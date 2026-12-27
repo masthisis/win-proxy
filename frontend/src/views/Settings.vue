@@ -26,6 +26,7 @@ import {
   setProxyMode,
   setTheme,
   setLayout,
+  engineRunning,
   PROXY_MODES,
   type ProxyMode,
   type ThemeMode,
@@ -659,6 +660,27 @@ function onLanguage(e: Event): void {
   if (!form.value) return;
   form.value.language = lang;
   setLang(lang); // instant feedback; persisted with Save
+}
+
+// ---- web dashboard (#219) ----
+// The core itself serves the selected dashboard at /ui/ on the controller
+// port; the zip is downloaded by the core on first start (mirror-aware —
+// the baked URL honors the gh-proxy prefix). The URL params pre-fill the
+// dashboard's login (host/port/secret) so the user doesn't have to dig the
+// secret out of the settings file; the URL stays on this machine.
+const dashboardURL = computed<string>(() => {
+  const port = form.value?.ports?.controller ?? 0;
+  const secret = form.value?.controllerSecret ?? "";
+  const params = new URLSearchParams({ hostname: "127.0.0.1", port: String(port) });
+  if (secret) params.set("secret", secret);
+  return `http://127.0.0.1:${port}/ui/?${params.toString()}`;
+});
+async function openDashboard(): Promise<void> {
+  try {
+    await Sys.OpenURL(dashboardURL.value);
+  } catch (e) {
+    toast.error(errMsg(e));
+  }
 }
 
 async function save(): Promise<void> {
@@ -1445,6 +1467,30 @@ async function setUiLayout(layout: LayoutMode): Promise<void> {
             <label for="core-ghproxy">{{ t("settings.ghProxy") }}</label>
             <input id="core-ghproxy" v-model="form.core.ghProxyPrefix" type="text" class="mono" placeholder="https://gh-proxy.com/" />
             <span class="hint">{{ t("settings.ghProxyHint") }}</span>
+          </div>
+          <!-- Web dashboard (#219): the core serves the selected dashboard
+               at /ui/ on the controller port and downloads the zip itself on
+               first start (mirror-aware URL baked into the config). -->
+          <div class="field span-all">
+            <label for="core-dashboard">{{ t("settings.dashboard") }}</label>
+            <div class="row" style="display: flex; gap: 8px; align-items: center">
+              <select id="core-dashboard" v-model="form.core.dashboard" style="flex: 1">
+                <option value="">{{ t("settings.dashboardOff") }}</option>
+                <option value="metacubexd">metacubexd</option>
+                <option value="zashboard">zashboard</option>
+              </select>
+              <button
+                v-if="form.core.dashboard"
+                class="btn sm"
+                type="button"
+                :disabled="!engineRunning()"
+                :title="engineRunning() ? '' : t('toast.dashboardNeedsEngine')"
+                @click="openDashboard"
+              >
+                {{ t("settings.dashboardOpen") }}
+              </button>
+            </div>
+            <span class="hint">{{ t("settings.dashboardHint") }}</span>
           </div>
         </div>
       </section>
