@@ -69,6 +69,7 @@ a bound signature changes.
 | --- | --- |
 | `Get()` | `Settings` (full document, see below) |
 | `Save(next)` | sanitized `Settings` (engine re-applies automatically) |
+| `DefaultBypassDomains()` | `string[]` — #218: factory bypass list for the UI's restore-defaults action, one source of truth with `settings.Default()` |
 | `AddProxyChain(node, via)` | `ProxyChain[]` | #107: creates/replaces the chain "node dials via front" (mihomo dialer-proxy); read-modify-write under the settings lock, engine re-applies. Idempotent when the pair is unchanged |
 | `RemoveProxyChain(id)` | `ProxyChain[]` | #107: deletes the chain by id |
 | `SaveRuleScript(script)` | `RuleScript[]` | #17: creates/updates a rule script. The source is compiled FIRST (goja sandbox, two runs, determinism-checked) — a script that does not emit valid rules is rejected with a precise error and nothing changes; on success the compile output is stored as `preview` and the engine re-applies |
@@ -279,7 +280,11 @@ ports: {mixed: 7897, controller: 9097, speedTest: 19097}
 test: {url, timeoutMs, speedUrl, speedUploadUrl, speedStreams(1..16),
        speedMaxSeconds, speedMaxMb, uploadTest}
 failover: {enable, intervalSec(≥15), timeoutMs, strikes, cooldownSec}
-core: {channel: "stable"|"alpha", autoUpdate, updateIntervalH, ghProxyPrefix}
+core: {channel: "stable"|"alpha", autoUpdate, updateIntervalH, ghProxyPrefix,
+       dashboard: ""|"metacubexd"|"zashboard"} (#219: "" = off; on → the config
+       emits external-ui/-name/-url with the mirror-prefixed gh-pages zip;
+       Settings > Core select + Open dashboard button opens /ui/ on the
+       controller port with host/port/secret pre-filled)
 dns: {override, nameservers: string[], mode: "fake-ip"|"redir-host", ipv6: bool} (#96)
 nodes: {udp, ipVersion: ""|"dual"|"ipv4"|"ipv6"|"ipv4-prefer"|"ipv6-prefer",
         skipCertVerify, clientFingerprint: ""|"chrome"|"firefox"|"safari"|"ios"|
@@ -350,7 +355,12 @@ updates: {autoCheck (default true), includePrerelease (default false)}
 reporting: {enable (default true), githubToken} — token stored locally only (#36)
 window: {width, height, x, y, maximised, set} — persisted geometry (#44)
 controllerSecret: string (auto-generated; read-only in practice)
-bypassDomains: string[]
+bypassDomains: string[] (#218) — the OS-level ProxyOverride list written on
+           every enable + guard re-apply; sanitized on save (trim, drop
+           empties/oversized, case-insensitive dedupe, cap 128); edited in
+           Settings → General; changed while the proxy is on → Save re-applies
+           immediately (only under a lease we own); restore defaults via
+           SettingsService.DefaultBypassDomains()
 Profile (profiles list): ... userAgent, headers: {name: value, ...} — extra
            fetch request headers applied verbatim after the defaults; they win
            over User-Agent/Accept (#75). SetHeaders(id, headers) persists them;
