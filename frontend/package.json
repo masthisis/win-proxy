@@ -8,7 +8,7 @@
     "build": "vue-tsc --noEmit && vite build --mode production"
   },
   "dependencies": {
-    "@wailsio/runtime": "3.1.0",
+    "@wailsio/runtime": "3.2.0",
     "vue": "^3.5.48"
   },
   "devDependencies": {
